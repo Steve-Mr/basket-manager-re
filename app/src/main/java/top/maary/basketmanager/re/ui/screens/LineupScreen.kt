@@ -3,9 +3,11 @@ package top.maary.basketmanager.re.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.LineupSynergyEngine
 import top.maary.basketmanager.re.domain.model.LineupSlot
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
@@ -30,6 +33,7 @@ import top.maary.basketmanager.re.ui.components.PlayerDetailBottomSheet
 import top.maary.basketmanager.re.ui.components.PositionBadge
 import top.maary.basketmanager.re.ui.components.RatingBadge
 import top.maary.basketmanager.re.ui.theme.RatingGreen
+import top.maary.basketmanager.re.ui.theme.RatingRed
 import top.maary.basketmanager.re.ui.viewmodel.GameDashboardViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +75,19 @@ fun LineupScreen(
 
     val starterAvgOvr = if (startersList.isNotEmpty()) startersList.map { it.overallRating }.average().toInt() else 0
     val reserveAvgOvr = if (reservesList.isNotEmpty()) reservesList.map { it.overallRating }.average().toInt() else 0
+
+    val starterSlotMap = remember(starterPg, starterSg, starterSf, starterPf, starterC) {
+        buildMap<Long, Position> {
+            starterPg?.let { put(it.id, Position.POINT_GUARD) }
+            starterSg?.let { put(it.id, Position.SHOOTING_GUARD) }
+            starterSf?.let { put(it.id, Position.SMALL_FORWARD) }
+            starterPf?.let { put(it.id, Position.POWER_FORWARD) }
+            starterC?.let { put(it.id, Position.CENTER) }
+        }
+    }
+    val synergyReport = remember(startersList, starterSlotMap, tactic) {
+        LineupSynergyEngine.evaluate(startersList, starterSlotMap, tactic ?: Tactic())
+    }
 
     val positionRows = listOf(
         Triple(Position.PG, LineupSlot.STARTER_PG to starterPg, LineupSlot.RESERVE_PG to reservePg),
@@ -147,6 +164,64 @@ fun LineupScreen(
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Lineup Synergy Summary Card
+        if (startersList.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Lineup Synergy",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (synergyReport.tags.isEmpty()) {
+                            Text(
+                                text = "Balanced Lineup",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                synergyReport.tags.forEach { tag ->
+                                    val isPositive = tag.delta >= 0
+                                    val sign = if (isPositive) "+" else ""
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isPositive) {
+                                            RatingGreen.copy(alpha = 0.16f)
+                                        } else {
+                                            RatingRed.copy(alpha = 0.16f)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "${tag.label} $sign${tag.delta}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isPositive) RatingGreen else RatingRed,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

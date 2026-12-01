@@ -71,30 +71,6 @@ fun TacticsBottomSheet(
     }
 }
 
-@Composable
-fun TacticsScreen(
-    viewModel: GameDashboardViewModel
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = "Tactics & Strategy",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Offensive priority, game pace, and shot distribution",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        TacticsContent(viewModel = viewModel, modifier = Modifier.fillMaxSize())
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TacticsContent(

@@ -93,6 +93,9 @@ object MatchSimulationEngine {
         val bonoAverageAll = ((localAllAvg - visitorAllAvg) / 2.0).toInt()
         val strengthDiffAbs = kotlin.math.abs(localAllAvg - visitorAllAvg).toInt()
 
+        val localSynergy = LineupSynergyEngine.evaluate(localStarters, localSlotPositions, localTactic)
+        val visitorSynergy = LineupSynergyEngine.evaluate(visitorStarters, visitorSlotPositions, visitorTactic)
+
         val localModAttack = mutableMapOf<Long, Int>()
         val localModDefense = mutableMapOf<Long, Int>()
         val visitorModAttack = mutableMapOf<Long, Int>()
@@ -108,9 +111,12 @@ object MatchSimulationEngine {
             val penalty = p.getPenalty(slotPos)
             val isStarter = p.id in localStarterIds
             val attAllBonus = if (isStarter) bonoAverageAll else 0
+            val liabilityDrag = if (isStarter && p.id !in localSynergy.liabilityPlayerIds) {
+                localSynergy.otherTeammatesAttackPenalty
+            } else 0
 
-            localModAttack[p.id] = localTactic.gameType + localBaseMod + penalty + bonus + bonoAverageAge + attAllBonus
-            localModDefense[p.id] = (-localTactic.gameType) + localBaseMod + penalty + bonus + bonoAverageAge + bonoAverageAll
+            localModAttack[p.id] = localTactic.gameType + localBaseMod + penalty + bonus + bonoAverageAge + attAllBonus + localSynergy.teamAttackMod + liabilityDrag
+            localModDefense[p.id] = (-localTactic.gameType) + localBaseMod + penalty + bonus + bonoAverageAge + bonoAverageAll + localSynergy.teamDefenseMod
         }
 
         visitorRotation.forEach { p ->
@@ -121,9 +127,13 @@ object MatchSimulationEngine {
 
             val slotPos = visitorSlotPositions[p.id] ?: p.positionFirst
             val penalty = p.getPenalty(slotPos)
+            val isStarter = p.id in visitorStarterIds
+            val liabilityDrag = if (isStarter && p.id !in visitorSynergy.liabilityPlayerIds) {
+                visitorSynergy.otherTeammatesAttackPenalty
+            } else 0
 
-            visitorModAttack[p.id] = visitorTactic.gameType + visitorBaseMod + penalty + bonus
-            visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + penalty + bonus
+            visitorModAttack[p.id] = visitorTactic.gameType + visitorBaseMod + penalty + bonus + visitorSynergy.teamAttackMod + liabilityDrag
+            visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + penalty + bonus + visitorSynergy.teamDefenseMod
         }
 
         val ruleteEngine = RuleteEngine(
@@ -176,6 +186,9 @@ object MatchSimulationEngine {
             val canInjure = if (isLocalAttack) localCanInjure else visitorCanInjure
             val canInjureDefense = if (isLocalAttack) visitorCanInjure else localCanInjure
 
+            val attackSynergy = if (isLocalAttack) localSynergy else visitorSynergy
+            val defenseSynergy = if (isLocalAttack) visitorSynergy else localSynergy
+
             playSinglePossessionAuthentic(
                 attackTeam = attackTeam,
                 defenseTeam = defenseTeam,
@@ -185,6 +198,8 @@ object MatchSimulationEngine {
                 defenseMods = defenseMods,
                 reverseAttackMods = reverseAttackMods,
                 reverseDefenseMods = reverseDefenseMods,
+                attackSynergy = attackSynergy,
+                defenseSynergy = defenseSynergy,
                 canInjure = canInjure,
                 canInjureDefense = canInjureDefense,
                 strengthDiffAbs = strengthDiffAbs,
@@ -240,7 +255,7 @@ object MatchSimulationEngine {
         val updatedPlayers = mutableListOf<Player>()
         val winnerTeamId = if (localTotalPts > visitorTotalPts) localTeam.id else visitorTeam.id
 
-        fun updateTeamPostMatch(teamPlayers: List<Player>, tactic: Tactic, isWinner: Boolean) {
+        fun updateTeamPostMatch(teamPlayers: List<Player>, tactic: Tactic, isWinner: Boolean, paceEnergyDrainDelta: Int) {
             val benchImp = tactic.benchImportance
             val formBonus = if (isWinner) 2 else -2
             teamPlayers.forEach { p ->
@@ -255,7 +270,7 @@ object MatchSimulationEngine {
                 when {
                     isStarter -> {
                         newForm = (p.stateForm + Random.nextInt(6 - benchImp, 12 - benchImp) + formBonus).coerceIn(30, 99)
-                        newEnergy = (p.stateEnergy - Random.nextInt(7 - benchImp, 13 - benchImp)).coerceIn(10, 99)
+                        newEnergy = (p.stateEnergy - Random.nextInt(7 - benchImp, 13 - benchImp) - paceEnergyDrainDelta).coerceIn(10, 99)
                     }
                     isReserve -> {
                         newForm = (p.stateForm + Random.nextInt(benchImp - 4, benchImp + 1) + formBonus).coerceIn(30, 99)
@@ -270,8 +285,8 @@ object MatchSimulationEngine {
             }
         }
 
-        updateTeamPostMatch(localPlayers, localTactic, localTotalPts > visitorTotalPts)
-        updateTeamPostMatch(visitorPlayers, visitorTactic, visitorTotalPts > localTotalPts)
+        updateTeamPostMatch(localPlayers, localTactic, localTotalPts > visitorTotalPts, localSynergy.paceEnergyDrainDelta)
+        updateTeamPostMatch(visitorPlayers, visitorTactic, visitorTotalPts > localTotalPts, visitorSynergy.paceEnergyDrainDelta)
 
         val finalBoxScores = boxScores.values.map { it.build() }
         val allSimulatedPlayers = (localRotation + visitorRotation).distinctBy { it.id }
@@ -462,6 +477,8 @@ object MatchSimulationEngine {
         defenseMods: Map<Long, Int>,
         reverseAttackMods: Map<Long, Int>,
         reverseDefenseMods: Map<Long, Int>,
+        attackSynergy: LineupSynergyReport,
+        defenseSynergy: LineupSynergyReport,
         canInjure: Boolean,
         canInjureDefense: Boolean,
         strengthDiffAbs: Int,
@@ -493,8 +510,8 @@ object MatchSimulationEngine {
             }
         }
 
-        // 2. Steal attempt (14% chance)
-        if (skillAttempt(14)) {
+        // 2. Steal attempt (14% base + POA defense delta)
+        if (skillAttempt((14 + defenseSynergy.stealChanceDelta).coerceIn(8, 20))) {
             val stealer = rulete.getRulete(3, defenseTeam.id)
             if (stealer != null && accomplishedAction(stealer.skillSteal + (defenseMods[stealer.id] ?: 0), 0.5f)) {
                 val ballHandler = rulete.getRulete(5, attackTeam.id)
@@ -506,8 +523,8 @@ object MatchSimulationEngine {
             }
         }
 
-        // 3. Turnover / Bad pass (16% chance)
-        if (skillAttempt(16)) {
+        // 3. Turnover / Bad pass (16% base + playmaking delta)
+        if (skillAttempt((16 + attackSynergy.turnoverChanceDelta).coerceIn(10, 22))) {
             val passer = rulete.getRulete(5, attackTeam.id)
             if (passer != null && !accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 0.6f)) {
                 boxScores[passer.id]?.passesKo = (boxScores[passer.id]?.passesKo ?: 0) + 1
@@ -515,12 +532,12 @@ object MatchSimulationEngine {
             }
         }
 
-        // 4. Assist / Playmaking check (34% chance, authentic BM15 formula)
+        // 4. Assist / Playmaking check (34% base + playmaking delta, dynamic pass-skill bonus)
         var assistanceModifier = 0
-        if (skillAttempt(34)) {
+        if (skillAttempt((34 + attackSynergy.assistChanceDelta).coerceIn(22, 44))) {
             val passer = rulete.getRulete(5, attackTeam.id)
             if (passer != null && accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 1.0f)) {
-                assistanceModifier = 5
+                assistanceModifier = LineupSynergyEngine.dynamicAssistBonusPercent(passer.skillPass)
                 boxScores[passer.id]?.passesOk = (boxScores[passer.id]?.passesOk ?: 0) + 1
             }
         }
@@ -535,10 +552,11 @@ object MatchSimulationEngine {
         if (skillAttempt(attackTactic.shotInteriorPercent)) {
             shotModifier = 0.68f
             shotType = 1
-            attemptBlock = 11
+            attemptBlock = (11 + defenseSynergy.blockChanceDelta).coerceIn(6, 16)
             shooter = rulete.getRulete(6, attackTeam.id)
             if (shooter != null) {
-                shotValue = shooter.skillShotInterior + (attackMods[shooter.id] ?: 0)
+                shotValue = shooter.skillShotInterior + (attackMods[shooter.id] ?: 0) +
+                    attackSynergy.interiorAttackBonus + defenseSynergy.opponentInteriorPenalty
             }
         } else {
             if (skillAttempt(attackTactic.shotTriplePercent)) {
@@ -548,10 +566,11 @@ object MatchSimulationEngine {
                 shotModifier = 0.58f
                 shotType = 2
             }
-            attemptBlock = 9
+            attemptBlock = (9 + defenseSynergy.blockChanceDelta).coerceIn(5, 14)
             shooter = rulete.getRulete(7, attackTeam.id)
             if (shooter != null) {
-                shotValue = shooter.skillShotExterior + (attackMods[shooter.id] ?: 0)
+                shotValue = shooter.skillShotExterior + (attackMods[shooter.id] ?: 0) +
+                    attackSynergy.exteriorAttackBonus + defenseSynergy.opponentExteriorPenalty
             }
         }
 
@@ -597,8 +616,8 @@ object MatchSimulationEngine {
                 val attRebounder = rulete.getRulete(4, attackTeam.id)
                 val defRebounder = rulete.getRulete(4, defenseTeam.id)
                 val attackGrabbed = attRebounder != null && defRebounder != null &&
-                    attRebounder.skillRebound + (attackMods[attRebounder.id] ?: 0) + getRandomGauss() >
-                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + getRandomGauss()
+                    attRebounder.skillRebound + (attackMods[attRebounder.id] ?: 0) + attackSynergy.reboundEdgeBonus + getRandomGauss() >
+                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + defenseSynergy.reboundEdgeBonus + getRandomGauss()
                 if (attackGrabbed) {
                     boxScores[attRebounder!!.id]?.rebounds = (boxScores[attRebounder.id]?.rebounds ?: 0) + 1
                 } else if (defRebounder != null) {
@@ -623,6 +642,8 @@ object MatchSimulationEngine {
                                 defenseMods = defenseMods,
                                 reverseAttackMods = reverseAttackMods,
                                 reverseDefenseMods = reverseDefenseMods,
+                                attackSynergy = attackSynergy,
+                                defenseSynergy = defenseSynergy,
                                 canInjure = canInjure,
                                 canInjureDefense = canInjureDefense,
                                 strengthDiffAbs = strengthDiffAbs,
@@ -641,6 +662,8 @@ object MatchSimulationEngine {
                                 defenseMods = reverseDefenseMods,
                                 reverseAttackMods = attackMods,
                                 reverseDefenseMods = defenseMods,
+                                attackSynergy = defenseSynergy,
+                                defenseSynergy = attackSynergy,
                                 canInjure = canInjureDefense,
                                 canInjureDefense = canInjure,
                                 strengthDiffAbs = strengthDiffAbs,

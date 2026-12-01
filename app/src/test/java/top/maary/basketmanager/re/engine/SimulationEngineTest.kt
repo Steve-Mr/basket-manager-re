@@ -202,7 +202,7 @@ class SimulationEngineTest {
         val avgPg3pt = pgProspects.map { it.skillShotExterior }.average()
         val avgPgPass = pgProspects.map { it.skillPass }.average()
 
-        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 45), actual: $avgPgMid", avgPgMid >= 45.0)
+        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 55), actual: $avgPgMid", avgPgMid >= 55.0)
         assertTrue("PG 3PT (Shot Exterior) should be strong (avg >= 60), actual: $avgPg3pt", avgPg3pt >= 60.0)
         assertTrue("PG Passing should be elite (avg >= 65), actual: $avgPgPass", avgPgPass >= 65.0)
 
@@ -214,7 +214,13 @@ class SimulationEngineTest {
         val avgCBlk = cProspects.map { it.skillBlock }.average()
         assertTrue("Center paint scoring should be high (avg >= 65), actual: $avgCMid", avgCMid >= 65.0)
         assertTrue("Center rebounding should be high (avg >= 65), actual: $avgCReb", avgCReb >= 65.0)
-        assertTrue("Center blocking should be strong (avg >= 60), actual: $avgCBlk", avgCBlk >= 60.0)
+        assertTrue("Center blocking should be strong (avg >= 62), actual: $avgCBlk", avgCBlk >= 62.0)
+
+        // Verify modern archetype diversity (stretch & playmaking bigs exist) while Player.getBaseOfPosition stays BM15-authentic
+        assertTrue("Stretch centers (EXT >= 65) should appear in draft class", cProspects.any { it.skillShotExterior >= 65 })
+        assertTrue("Playmaking centers (PAS >= 62) should appear in draft class", cProspects.any { it.skillPass >= 62 })
+        assertEquals(15, Player.getBaseOfPosition(Position.PG.id, 6))
+        assertEquals(15, Player.getBaseOfPosition(Position.C.id, 7))
     }
 
     @Test
@@ -768,5 +774,59 @@ class SimulationEngineTest {
             val signedMap = cpuSignings.associate { (p, _) -> p.id to p }
             players = active.map { signedMap[it.id] ?: it }
         }
+    }
+
+    @Test
+    fun testLineupSynergyModernBasketballEffects() {
+        fun starter(
+            id: Long, pos: Position, age: Int = 25,
+            phy: Int = 84, blk: Int = 65, stl: Int = 75, reb: Int = 75,
+            pas: Int = 75, intShot: Int = 75, extShot: Int = 76, ft: Int = 80
+        ) = Player(
+            id = id, gameId = 1, teamId = 1, name = "S$id", age = age, potential = 7,
+            yearsContract = 2, salary = 5_000_000, positionFirst = pos,
+            skillPhysique = phy, skillBlock = blk, skillSteal = stl, skillRebound = reb,
+            skillPass = pas, skillShotInterior = intShot, skillShotExterior = extShot, skillShotFree = ft,
+            stateEnergy = 90
+        )
+
+        // 1. 5-Out Spacing + Inside-Out Gravity + Playmaking Hub + Rim Anchor + POA + Pace
+        val modernLineup = listOf(
+            starter(1, Position.PG, age = 24, pas = 90, stl = 86, extShot = 85),
+            starter(2, Position.SG, age = 25, extShot = 86, pas = 80),
+            starter(3, Position.SF, age = 25, extShot = 82, blk = 76, stl = 78),
+            starter(4, Position.PF, age = 26, extShot = 78, reb = 82, intShot = 80),
+            starter(5, Position.C, age = 26, blk = 88, reb = 86, intShot = 89, extShot = 75)
+        )
+        val modernSlots = modernLineup.associate { it.id to it.positionFirst }
+        val modernReport = LineupSynergyEngine.evaluate(modernLineup, modernSlots, Tactic(gameType = 2))
+        assertEquals(3, modernReport.interiorAttackBonus)
+        assertEquals(3, modernReport.exteriorAttackBonus)
+        assertEquals(3, modernReport.assistChanceDelta)
+        assertEquals(-2, modernReport.turnoverChanceDelta)
+        assertEquals(-2, modernReport.opponentInteriorPenalty)
+        assertEquals(-1, modernReport.opponentExteriorPenalty)
+        assertEquals(2, modernReport.reboundEdgeBonus)
+        assertEquals(2, modernReport.paceAttackBonus)
+        assertEquals(0, modernReport.otherTeammatesAttackPenalty)
+
+        // 2. Paint Congestion + 4v5 Offensive Liability Drag + Small-Ball Glass + No Lead Creator
+        val flawedLineup = listOf(
+            starter(11, Position.PG, age = 33, pas = 66, intShot = 55, extShot = 55, ft = 60),
+            starter(12, Position.SG, age = 33, pas = 62, extShot = 76),
+            starter(13, Position.SF, age = 32, pas = 60, intShot = 48, extShot = 45, ft = 52),
+            starter(14, Position.PF, age = 33, pas = 58, reb = 60, extShot = 50),
+            starter(15, Position.C, age = 34, pas = 55, reb = 64, extShot = 45)
+        )
+        val flawedSlots = flawedLineup.associate { it.id to it.positionFirst }
+        val flawedReport = LineupSynergyEngine.evaluate(flawedLineup, flawedSlots, Tactic(gameType = 2))
+        assertTrue("Crowded paint should penalize interior attack", flawedReport.interiorAttackBonus <= -2)
+        assertTrue("4v5 liability should penalize teammates", flawedReport.otherTeammatesAttackPenalty <= -2)
+        assertTrue("Weak frontcourt glass should penalize rebounding", flawedReport.reboundEdgeBonus < 0)
+        assertTrue("Aged lineup in fast pace should get fatigue drain", flawedReport.paceEnergyDrainDelta > 0)
+        assertTrue("No lead creator should hurt assist chance", flawedReport.assistChanceDelta < 0)
+
+        // 3. Dynamic assist scaling
+        assertTrue(LineupSynergyEngine.dynamicAssistBonusPercent(93) > LineupSynergyEngine.dynamicAssistBonusPercent(65))
     }
 }

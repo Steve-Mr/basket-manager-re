@@ -91,8 +91,8 @@ fun DashboardScaffold(
     val userTeam by viewModel.userTeam.collectAsState()
 
     var primaryTab by remember { mutableStateOf(PrimaryTab.HOME) }
-    var squadSubTab by remember { mutableStateOf(0) } // 0: Roster, 1: Lineup, 2: Tactics, 3: Finances
-    var leagueSubTab by remember { mutableStateOf(0) } // 0: Standings, 1: Schedule, 2: Leaders, 3: Playoffs
+    var squadSubTab by remember { mutableStateOf(0) } // 0: Roster, 1: Lineup, 2: Stats, 3: Finances
+    var leagueSubTab by remember { mutableStateOf(0) } // 0: Standings, 1: Schedule, 2: Leaders
     var officeSubTab by remember { mutableStateOf(0) } // 0: Trade, 1: Free Agency, 2: Draft, 3: Challenges
 
     var viewingTeamDetailId by remember { mutableStateOf<Long?>(null) }
