@@ -1,5 +1,6 @@
 package top.maary.basketmanager.re.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -14,7 +15,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.maary.basketmanager.re.R
 import top.maary.basketmanager.re.domain.engine.CpuTargetInquiryResult
@@ -38,8 +38,10 @@ fun TradeScreen(
     val allTeams by viewModel.allTeams.collectAsState()
     val allPlayers by viewModel.allPlayers.collectAsState()
     val draftPicks by viewModel.draftPicks.collectAsState()
+    val regularStats by viewModel.playerStatsList.collectAsState()
 
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
+    val statsMap = remember(regularStats) { regularStats.associateBy { it.player.id } }
     var selectedTeamId by remember(userTeam?.id) { mutableStateOf(userTeam?.id ?: -1L) }
     val selectedTeam = teamMap[selectedTeamId] ?: userTeam
 
@@ -48,10 +50,11 @@ fun TradeScreen(
     var pickingSlotIndex by remember { mutableStateOf<Int?>(null) }
     var isSearching by remember { mutableStateOf(false) }
 
-    // Offer results
+    // Offer results & quick player inspector
     var shopBids by remember { mutableStateOf<List<CpuTradeBid>>(emptyList()) }
     var bidIndex by remember { mutableIntStateOf(0) }
     var inquiryResult by remember { mutableStateOf<CpuTargetInquiryResult?>(null) }
+    var inspectedPlayer by remember { mutableStateOf<Player?>(null) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
     val teamPlayers = remember(selectedTeamId, allPlayers) {
@@ -178,7 +181,7 @@ fun TradeScreen(
             title = { Text(stringResource(R.string.trade_select_team), fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
-                    itemsIndexed(allTeams) { idx, t ->
+                    itemsIndexed(allTeams) { _, t ->
                         TextButton(
                             onClick = {
                                 selectedTeamId = t.id
@@ -202,7 +205,7 @@ fun TradeScreen(
         )
     }
 
-    // Asset Picker Dialog (dialog_team_players style: Players + Draft rounds)
+    // Wide Asset Picker Dialog (prevents truncated names & clipped salaries)
     pickingSlotIndex?.let { slotIdx ->
         val usedIds = slots.mapIndexedNotNull { i, a ->
             if (i != slotIdx && a is TradeAsset.PlayerAsset) a.player.id else null
@@ -211,53 +214,10 @@ fun TradeScreen(
             if (i != slotIdx && a is TradeAsset.PickAsset) a.pick.id else null
         }.toSet()
 
-        AlertDialog(
+        Bm15WideDialog(
+            title = stringResource(R.string.trade_elements, selectedTeam?.name ?: ""),
             onDismissRequest = { pickingSlotIndex = null },
-            title = {
-                Text(
-                    stringResource(R.string.trade_elements, selectedTeam?.name ?: ""),
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    item { Bm15SectionHeader(stringResource(R.string.trade_players)) }
-                    itemsIndexed(teamPlayers.filter { it.id !in usedIds }) { idx, p ->
-                        Bm15PlayerRow(
-                            player = p,
-                            index = idx,
-                            mode = PlayerRowMode.CONTRACT,
-                            onClick = {
-                                slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PlayerAsset(p)) }
-                                pickingSlotIndex = null
-                            },
-                            onLongClick = {
-                                pickingSlotIndex = null
-                                onNavigateToPlayer(p.id)
-                            }
-                        )
-                    }
-                    if (teamPicks.isNotEmpty()) {
-                        item { Bm15SectionHeader(stringResource(R.string.trade_draft_rounds)) }
-                        itemsIndexed(teamPicks.filter { it.id !in usedPickIds }) { _, pick ->
-                            val origCode = teamMap[pick.originalTeamId]?.name ?: "?"
-                            TextButton(
-                                onClick = {
-                                    slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PickAsset(pick, origCode)) }
-                                    pickingSlotIndex = null
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    if (pick.round == 1) stringResource(R.string.trade_round_1, origCode)
-                                    else stringResource(R.string.trade_round_2, origCode)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
+            actions = {
                 if (slots[slotIdx] != null) {
                     TextButton(onClick = {
                         slots = slots.toMutableList().apply { set(slotIdx, null) }
@@ -266,49 +226,76 @@ fun TradeScreen(
                         Text(stringResource(R.string.button_remove))
                     }
                 }
-            },
-            dismissButton = {
                 TextButton(onClick = { pickingSlotIndex = null }) {
                     Text(stringResource(R.string.button_cancel))
                 }
             }
-        )
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                item { Bm15SectionHeader(stringResource(R.string.trade_players)) }
+                itemsIndexed(teamPlayers.filter { it.id !in usedIds }) { idx, p ->
+                    Bm15PlayerRow(
+                        player = p,
+                        index = idx,
+                        mode = PlayerRowMode.CONTRACT,
+                        onClick = {
+                            slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PlayerAsset(p)) }
+                            pickingSlotIndex = null
+                        },
+                        onLongClick = { inspectedPlayer = p }
+                    )
+                }
+                if (teamPicks.isNotEmpty()) {
+                    item { Bm15SectionHeader(stringResource(R.string.trade_draft_rounds)) }
+                    itemsIndexed(teamPicks.filter { it.id !in usedPickIds }) { _, pick ->
+                        val origCode = teamMap[pick.originalTeamId]?.name ?: "?"
+                        TextButton(
+                            onClick = {
+                                slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PickAsset(pick, origCode)) }
+                                pickingSlotIndex = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (pick.round == 1) stringResource(R.string.trade_round_1, origCode)
+                                else stringResource(R.string.trade_round_2, origCode)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // Shop Offers Dialog (Accept / Try other / Cancel)
+    // Rich Shop Offers Dialog (shows full player rows + tap-to-inspect details)
     if (shopBids.isNotEmpty()) {
         val currentBid = shopBids[bidIndex.coerceIn(0, shopBids.lastIndex)]
-        val offeredSummary = slots.mapNotNull { a ->
-            when (a) {
-                is TradeAsset.PlayerAsset -> a.player.shortName
-                is TradeAsset.PickAsset -> "R${a.pick.round} (${a.originalTeamCode})"
-                null -> null
-            }
-        }.joinToString(", ")
-        val receivedSummary = buildList {
-            currentBid.offeredPlayers.forEach { add("${it.shortName} (${it.overallRating})") }
-            currentBid.offeredDraftPicks.forEach {
-                val orig = teamMap[it.originalTeamId]?.name ?: "?"
-                add("R${it.round} ($orig)")
-            }
-        }.joinToString(", ")
+        val userPlayersOut = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player }
+        val userPicksOut = slots.filterIsInstance<TradeAsset.PickAsset>()
 
-        AlertDialog(
+        Bm15WideDialog(
+            title = "${stringResource(R.string.trade_offers_title)} (${currentBid.partnerTeam.fullName})",
+            subtitle = if (shopBids.size > 1) "${bidIndex + 1} / ${shopBids.size}" else null,
             onDismissRequest = { shopBids = emptyList() },
-            title = {
-                Text("${stringResource(R.string.trade_offers_title)} (${currentBid.partnerTeam.name})", fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Text(stringResource(R.string.warning_trade_block, offeredSummary, receivedSummary))
-            },
-            confirmButton = {
+            actions = {
+                TextButton(onClick = { shopBids = emptyList() }) {
+                    Text(stringResource(R.string.button_cancel))
+                }
+                if (shopBids.size > 1) {
+                    FilledTonalButton(onClick = {
+                        bidIndex = (bidIndex + 1) % shopBids.size
+                    }) {
+                        Text(stringResource(R.string.button_try_other))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Button(onClick = {
                     val userId = userTeam?.id ?: return@Button
                     val proposal = TradeProposal(
                         teamAId = userId,
                         teamBId = currentBid.partnerTeam.id,
-                        teamAPlayerIds = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player.id },
-                        teamADraftPickIds = slots.filterIsInstance<TradeAsset.PickAsset>().map { it.pick.id },
+                        teamAPlayerIds = userPlayersOut.map { it.id },
+                        teamADraftPickIds = userPicksOut.map { it.pick.id },
                         teamBPlayerIds = currentBid.offeredPlayers.map { it.id },
                         teamBDraftPickIds = currentBid.offeredDraftPicks.map { it.id }
                     )
@@ -325,46 +312,36 @@ fun TradeScreen(
                 }) {
                     Text(stringResource(R.string.button_accept))
                 }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { shopBids = emptyList() }) {
-                        Text(stringResource(R.string.button_cancel))
-                    }
-                    if (shopBids.size > 1) {
-                        FilledTonalButton(onClick = {
-                            bidIndex = (bidIndex + 1) % shopBids.size
-                        }) {
-                            Text(stringResource(R.string.button_try_other))
-                        }
-                    }
-                }
             }
-        )
+        ) {
+            TradeOfferAssetLists(
+                teamALabel = userTeam?.fullName ?: "",
+                teamAAccent = userTeam?.let { parseTeamColor(it.colorHex, MaterialTheme.colorScheme.primary) }
+                    ?: MaterialTheme.colorScheme.primary,
+                teamAPlayers = userPlayersOut,
+                teamAPicks = userPicksOut.map { it.pick },
+                teamBLabel = currentBid.partnerTeam.fullName,
+                teamBAccent = parseTeamColor(currentBid.partnerTeam.colorHex, MaterialTheme.colorScheme.secondary),
+                teamBPlayers = currentBid.offeredPlayers,
+                teamBPicks = currentBid.offeredDraftPicks,
+                teamMap = teamMap,
+                onInspectPlayer = { inspectedPlayer = it }
+            )
+        }
     }
 
-    // Target Inquiry Dialog
+    // Rich Target Inquiry Dialog (shows full player rows + tap-to-inspect details)
     inquiryResult?.let { res ->
-        val requestedSummary = slots.mapNotNull { a ->
-            when (a) {
-                is TradeAsset.PlayerAsset -> a.player.shortName
-                is TradeAsset.PickAsset -> "R${a.pick.round} (${a.originalTeamCode})"
-                null -> null
-            }
-        }.joinToString(", ")
-        val demandedSummary = buildList {
-            res.demandedPlayers.forEach { add("${it.shortName} (${it.overallRating})") }
-            res.demandedDraftPicks.forEach {
-                val orig = teamMap[it.originalTeamId]?.name ?: "?"
-                add("R${it.round} ($orig)")
-            }
-        }.joinToString(", ")
+        val requestedPlayers = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player }
+        val requestedPicks = slots.filterIsInstance<TradeAsset.PickAsset>().map { it.pick }
 
-        AlertDialog(
+        Bm15WideDialog(
+            title = "${stringResource(R.string.trade_offers_title)} (${res.targetTeam.fullName})",
             onDismissRequest = { inquiryResult = null },
-            title = { Text("${stringResource(R.string.trade_offers_title)} (${res.targetTeam.name})", fontWeight = FontWeight.Bold) },
-            text = { Text(stringResource(R.string.warning_trade_block, demandedSummary, requestedSummary)) },
-            confirmButton = {
+            actions = {
+                TextButton(onClick = { inquiryResult = null }) {
+                    Text(stringResource(R.string.button_cancel))
+                }
                 Button(onClick = {
                     val userId = userTeam?.id ?: return@Button
                     val proposal = TradeProposal(
@@ -372,8 +349,8 @@ fun TradeScreen(
                         teamBId = res.targetTeam.id,
                         teamAPlayerIds = res.demandedPlayers.map { it.id },
                         teamADraftPickIds = res.demandedDraftPicks.map { it.id },
-                        teamBPlayerIds = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player.id },
-                        teamBDraftPickIds = slots.filterIsInstance<TradeAsset.PickAsset>().map { it.pick.id }
+                        teamBPlayerIds = requestedPlayers.map { it.id },
+                        teamBDraftPickIds = requestedPicks.map { it.id }
                     )
                     inquiryResult = null
                     scope.launch {
@@ -388,12 +365,32 @@ fun TradeScreen(
                 }) {
                     Text(stringResource(R.string.button_accept))
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { inquiryResult = null }) {
-                    Text(stringResource(R.string.button_cancel))
-                }
             }
+        ) {
+            TradeOfferAssetLists(
+                teamALabel = userTeam?.fullName ?: "",
+                teamAAccent = userTeam?.let { parseTeamColor(it.colorHex, MaterialTheme.colorScheme.primary) }
+                    ?: MaterialTheme.colorScheme.primary,
+                teamAPlayers = res.demandedPlayers,
+                teamAPicks = res.demandedDraftPicks,
+                teamBLabel = res.targetTeam.fullName,
+                teamBAccent = parseTeamColor(res.targetTeam.colorHex, MaterialTheme.colorScheme.secondary),
+                teamBPlayers = requestedPlayers,
+                teamBPicks = requestedPicks,
+                teamMap = teamMap,
+                onInspectPlayer = { inspectedPlayer = it }
+            )
+        }
+    }
+
+    // Quick Player Detail Dialog (layered cleanly over picker or offer dialog)
+    inspectedPlayer?.let { player ->
+        val pTeam = player.teamId?.let { teamMap[it] }
+        Bm15PlayerQuickDetailDialog(
+            player = player,
+            team = pTeam,
+            stats = statsMap[player.id],
+            onDismiss = { inspectedPlayer = null }
         )
     }
 
@@ -408,5 +405,82 @@ fun TradeScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun TradeOfferAssetLists(
+    teamALabel: String,
+    teamAAccent: androidx.compose.ui.graphics.Color,
+    teamAPlayers: List<Player>,
+    teamAPicks: List<DraftPick>,
+    teamBLabel: String,
+    teamBAccent: androidx.compose.ui.graphics.Color,
+    teamBPlayers: List<Player>,
+    teamBPicks: List<DraftPick>,
+    teamMap: Map<Long, Team>,
+    onInspectPlayer: (Player) -> Unit
+) {
+    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+        item { Bm15SectionHeader(teamALabel, accentColor = teamAAccent) }
+        itemsIndexed(teamAPlayers) { idx, p ->
+            Bm15PlayerRow(
+                player = p,
+                index = idx,
+                mode = PlayerRowMode.CONTRACT,
+                onClick = { onInspectPlayer(p) }
+            )
+        }
+        itemsIndexed(teamAPicks) { idx, pick ->
+            val origCode = teamMap[pick.originalTeamId]?.name ?: "?"
+            TradePickRow(pick = pick, originalCode = origCode, index = teamAPlayers.size + idx)
+        }
+
+        item { Bm15SectionHeader(teamBLabel, accentColor = teamBAccent) }
+        itemsIndexed(teamBPlayers) { idx, p ->
+            Bm15PlayerRow(
+                player = p,
+                index = idx,
+                mode = PlayerRowMode.CONTRACT,
+                onClick = { onInspectPlayer(p) }
+            )
+        }
+        itemsIndexed(teamBPicks) { idx, pick ->
+            val origCode = teamMap[pick.originalTeamId]?.name ?: "?"
+            TradePickRow(pick = pick, originalCode = origCode, index = teamBPlayers.size + idx)
+        }
+    }
+}
+
+@Composable
+private fun TradePickRow(pick: DraftPick, originalCode: String, index: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(zebraBackground(index))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (pick.round == 1) stringResource(R.string.trade_round_1, originalCode)
+                else stringResource(R.string.trade_round_2, originalCode),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            if (pick.position != null) {
+                Text(
+                    text = "#${pick.position}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
     }
 }

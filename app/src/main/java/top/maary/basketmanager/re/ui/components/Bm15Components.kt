@@ -7,7 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,14 +20,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import top.maary.basketmanager.re.R
 import top.maary.basketmanager.re.domain.model.*
 import top.maary.basketmanager.re.ui.theme.RatingBlue
 import top.maary.basketmanager.re.ui.theme.RatingGreen
 import top.maary.basketmanager.re.ui.theme.RatingOrange
 import top.maary.basketmanager.re.ui.theme.RatingRed
+import top.maary.basketmanager.re.ui.viewmodel.PlayerSeasonStats
 import kotlin.math.roundToInt
 
 enum class PlayerRowMode {
@@ -411,7 +417,8 @@ fun StatMiniCol(
     label: String,
     value: String,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
-    widthDp: Int = 38
+    widthDp: Int = 34,
+    valueFontSize: TextUnit = 14.sp
 ) {
     Column(
         modifier = Modifier.width(widthDp.dp),
@@ -423,15 +430,17 @@ fun StatMiniCol(
             lineHeight = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Clip
         )
         Text(
             text = value,
-            fontSize = 15.sp,
-            lineHeight = 18.sp,
+            fontSize = valueFontSize,
+            lineHeight = 17.sp,
             fontWeight = FontWeight.Bold,
             color = valueColor,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -464,7 +473,7 @@ fun Bm15PlayerRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
@@ -472,7 +481,7 @@ fun Bm15PlayerRow(
                 contentDescription = null,
                 modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = player.name,
@@ -512,16 +521,16 @@ fun Bm15PlayerRow(
 
             when (mode) {
                 PlayerRowMode.STATS -> {
-                    StatMiniCol(stringResource(R.string.spinner_player_age), "${player.age}")
-                    StatMiniCol(stringResource(R.string.spinner_player_form), "${player.stateForm}", stateTextColor(player.stateForm))
-                    StatMiniCol(stringResource(R.string.spinner_player_energy), "${player.stateEnergy}", stateTextColor(player.stateEnergy))
-                    StatMiniCol(stringResource(R.string.spinner_player_average_all), "${player.overallRating}", ratingTextColor(player.overallRating))
+                    StatMiniCol(stringResource(R.string.spinner_player_age), "${player.age}", widthDp = 32)
+                    StatMiniCol(stringResource(R.string.spinner_player_form), "${player.stateForm}", stateTextColor(player.stateForm), widthDp = 34)
+                    StatMiniCol(stringResource(R.string.spinner_player_energy), "${player.stateEnergy}", stateTextColor(player.stateEnergy), widthDp = 34)
+                    StatMiniCol(stringResource(R.string.spinner_player_average_all), "${player.overallRating}", ratingTextColor(player.overallRating), widthDp = 34)
                 }
                 PlayerRowMode.CONTRACT -> {
-                    StatMiniCol(stringResource(R.string.spinner_player_age), "${player.age}")
-                    StatMiniCol(stringResource(R.string.spinner_player_years_contract), "${player.yearsContract}")
-                    StatMiniCol(stringResource(R.string.spinner_player_salary), formatCompactMoney(player.salary), widthDp = 46)
-                    StatMiniCol(stringResource(R.string.spinner_player_average_all), "${player.overallRating}", ratingTextColor(player.overallRating))
+                    StatMiniCol(stringResource(R.string.spinner_player_age), "${player.age}", widthDp = 30)
+                    StatMiniCol(stringResource(R.string.spinner_player_years_contract), "${player.yearsContract}", widthDp = 28)
+                    StatMiniCol(stringResource(R.string.spinner_player_salary), formatCompactMoney(player.salary), widthDp = 50, valueFontSize = 13.sp)
+                    StatMiniCol(stringResource(R.string.spinner_player_average_all), "${player.overallRating}", ratingTextColor(player.overallRating), widthDp = 34)
                 }
             }
         }
@@ -714,4 +723,227 @@ private fun TableCell(text: String, modifier: Modifier, color: Color, fontWeight
         textAlign = TextAlign.Center,
         maxLines = 1
     )
+}
+
+/**
+ * Wide M3E dialog (~94% screen width) so dense player pickers and trade offer lists
+ * render without cramped columns or clipped names/salaries.
+ */
+@Composable
+fun Bm15WideDialog(
+    title: String,
+    subtitle: String? = null,
+    onDismissRequest: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 640.dp),
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    content = content
+                )
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact player skills + contract + season stats inspector shown inside dialogs
+ * (e.g. tapping an offered player in TradeScreen) without losing dialog state.
+ */
+@Composable
+fun Bm15PlayerQuickDetailDialog(
+    player: Player,
+    team: Team?,
+    stats: PlayerSeasonStats?,
+    onDismiss: () -> Unit
+) {
+    Bm15WideDialog(
+        title = player.name,
+        subtitle = team?.fullName ?: stringResource(R.string.free_agent),
+        onDismissRequest = onDismiss,
+        actions = {
+            Button(onClick = onDismiss) {
+                Text(stringResource(R.string.button_close))
+            }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            Bm15PlayerHeader(player = player, team = team)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Contract & Market Value
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.free_agent_salary)}: ${formatCurrencyMoney(player.salary)} (${player.yearsContract} ${stringResource(R.string.free_agent_years_contract)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.market_value_label, String.format("%.1f", player.marketValue)),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                // Season Stats line if played
+                if (stats != null && stats.gamesPlayed > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            StatMiniCol(stringResource(R.string.spinner_match_result_matches), "${stats.gamesPlayed}", widthDp = 36)
+                            StatMiniCol(stringResource(R.string.spinner_match_result_minutes), String.format("%.1f", stats.mpg), widthDp = 40)
+                            StatMiniCol(stringResource(R.string.spinner_match_result_points), String.format("%.1f", stats.ppg), widthDp = 40)
+                            StatMiniCol(stringResource(R.string.spinner_match_result_rebound), String.format("%.1f", stats.rpg), widthDp = 40)
+                            StatMiniCol(stringResource(R.string.spinner_match_result_pass), String.format("%.1f", stats.apg), widthDp = 40)
+                            StatMiniCol(stringResource(R.string.spinner_match_result_per), String.format("%.1f", stats.avgPer), MaterialTheme.colorScheme.primary, widthDp = 42)
+                        }
+                    }
+                }
+
+                // Attack Skills
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.player_skills_attack),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${player.attackRating}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ratingTextColor(player.attackRating)
+                    )
+                }
+                QuickSkillRow(stringResource(R.string.player_skills_pass), player.skillPass)
+                QuickSkillRow(stringResource(R.string.player_skills_shot_int), player.skillShotInterior)
+                QuickSkillRow(stringResource(R.string.player_skills_shot_ext), player.skillShotExterior)
+                QuickSkillRow(stringResource(R.string.player_skills_shot_fre), player.skillShotFree)
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                // Defense Skills
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.player_skills_defense),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${player.defenseRating}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ratingTextColor(player.defenseRating)
+                    )
+                }
+                QuickSkillRow(stringResource(R.string.player_skills_physique), player.skillPhysique)
+                QuickSkillRow(stringResource(R.string.player_skills_block), player.skillBlock)
+                QuickSkillRow(stringResource(R.string.player_skills_rebound), player.skillRebound)
+                QuickSkillRow(stringResource(R.string.player_skills_steal), player.skillSteal)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickSkillRow(label: String, value: Int) {
+    val progress = ((value - 40).coerceIn(0, 59)) / 59f
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.width(96.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .weight(1f)
+                .height(7.dp),
+            color = ratingTextColor(value),
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        )
+        Text(
+            text = "$value",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = ratingTextColor(value),
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(30.dp)
+        )
+    }
 }

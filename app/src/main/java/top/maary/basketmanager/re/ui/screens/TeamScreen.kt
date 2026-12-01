@@ -461,51 +461,45 @@ private fun TeamLineupTab(
         val otherPos = players.filter { it.positionFirst != slot.position && it.positionSecond != slot.position }
             .sortedByDescending { it.calculateValuation(slot.position) }
 
-        AlertDialog(
+        Bm15WideDialog(
+            title = "${if (slot.isStarter) stringResource(R.string.team_titular) else stringResource(R.string.team_reserve)} • ${slot.position.shortName}",
             onDismissRequest = { slotToPick = null },
-            title = {
-                Text(
-                    text = "${if (slot.isStarter) stringResource(R.string.team_titular) else stringResource(R.string.team_reserve)} • ${slot.position.shortName}",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    if (firstPos.isNotEmpty()) {
-                        item { Bm15SectionHeader(stringResource(R.string.team_position_first), accentColor = RatingBlue) }
-                        itemsIndexed(firstPos) { idx, p ->
-                            Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                                onAssignSlot(slot, p.id)
-                                slotToPick = null
-                            })
-                        }
-                    }
-                    if (secondPos.isNotEmpty()) {
-                        item { Bm15SectionHeader(stringResource(R.string.team_position_second), accentColor = RatingGreen) }
-                        itemsIndexed(secondPos) { idx, p ->
-                            Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                                onAssignSlot(slot, p.id)
-                                slotToPick = null
-                            })
-                        }
-                    }
-                    if (otherPos.isNotEmpty()) {
-                        item { Bm15SectionHeader(stringResource(R.string.team_position_other)) }
-                        itemsIndexed(otherPos) { idx, p ->
-                            Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                                onAssignSlot(slot, p.id)
-                                slotToPick = null
-                            })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
+            actions = {
                 TextButton(onClick = { slotToPick = null }) {
                     Text(stringResource(R.string.button_cancel))
                 }
             }
-        )
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                if (firstPos.isNotEmpty()) {
+                    item { Bm15SectionHeader(stringResource(R.string.team_position_first), accentColor = RatingBlue) }
+                    itemsIndexed(firstPos) { idx, p ->
+                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
+                            onAssignSlot(slot, p.id)
+                            slotToPick = null
+                        })
+                    }
+                }
+                if (secondPos.isNotEmpty()) {
+                    item { Bm15SectionHeader(stringResource(R.string.team_position_second), accentColor = RatingGreen) }
+                    itemsIndexed(secondPos) { idx, p ->
+                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
+                            onAssignSlot(slot, p.id)
+                            slotToPick = null
+                        })
+                    }
+                }
+                if (otherPos.isNotEmpty()) {
+                    item { Bm15SectionHeader(stringResource(R.string.team_position_other)) }
+                    itemsIndexed(otherPos) { idx, p ->
+                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
+                            onAssignSlot(slot, p.id)
+                            slotToPick = null
+                        })
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -670,33 +664,30 @@ private fun TeamTacticsTab(
 
     pickingStarRank?.let { rank ->
         val sortedRoster = remember(players) { players.sortedByDescending { it.overallRating } }
-        AlertDialog(
+        Bm15WideDialog(
+            title = stringResource(R.string.team_tactic_stars_of_your_team),
             onDismissRequest = { pickingStarRank = null },
-            title = { Text(stringResource(R.string.team_tactic_stars_of_your_team), fontWeight = FontWeight.Bold) },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
-                    itemsIndexed(sortedRoster) { idx, p ->
-                        Bm15PlayerRow(player = p, index = idx, onClick = {
-                            onUpdateTactic(tactic.assignStar(rank, p.id))
-                            pickingStarRank = null
-                        })
-                    }
-                }
-            },
-            confirmButton = {
+            actions = {
                 TextButton(onClick = {
                     onUpdateTactic(tactic.assignStar(rank, null))
                     pickingStarRank = null
                 }) {
                     Text(stringResource(R.string.button_remove))
                 }
-            },
-            dismissButton = {
                 TextButton(onClick = { pickingStarRank = null }) {
                     Text(stringResource(R.string.button_cancel))
                 }
             }
-        )
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                itemsIndexed(sortedRoster) { idx, p ->
+                    Bm15PlayerRow(player = p, index = idx, onClick = {
+                        onUpdateTactic(tactic.assignStar(rank, p.id))
+                        pickingStarRank = null
+                    })
+                }
+            }
+        }
     }
 }
 
