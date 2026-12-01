@@ -134,6 +134,15 @@ class GameDashboardViewModel(
     private val _userTeamSchedule = MutableStateFlow<List<Match>>(emptyList())
     val userTeamSchedule: StateFlow<List<Match>> = _userTeamSchedule.asStateFlow()
 
+    private val _allTactics = MutableStateFlow<Map<Long, Tactic>>(emptyMap())
+    val allTactics: StateFlow<Map<Long, Tactic>> = _allTactics.asStateFlow()
+
+    private val _allMatches = MutableStateFlow<List<Match>>(emptyList())
+    val allMatches: StateFlow<List<Match>> = _allMatches.asStateFlow()
+
+    private val _newsScrollVersion = MutableStateFlow(0)
+    val newsScrollVersion: StateFlow<Int> = _newsScrollVersion.asStateFlow()
+
     private val _isSimulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = _isSimulating.asStateFlow()
 
@@ -169,6 +178,8 @@ class GameDashboardViewModel(
         _playoffSeries.value = repository.getPlayoffSeries(g.id)
         _challenges.value = repository.getChallenges()
         _userTeamSchedule.value = repository.getTeamMatches(g.id, g.userTeamId)
+        _allTactics.value = repository.getAllTactics(g.id)
+        _allMatches.value = repository.getAllMatches(g.id)
 
         val players = repository.getPlayers(g.id)
         _allPlayers.value = players
@@ -292,39 +303,46 @@ class GameDashboardViewModel(
     fun getInjuredStartingPlayers(): List<Player> {
         val tactic = _userTactic.value ?: return emptyList()
         val rosterMap = _userRoster.value.associateBy { it.id }
-        val startingIds = listOfNotNull(
-            tactic.starterPgId,
-            tactic.starterSgId,
-            tactic.starterSfId,
-            tactic.starterPfId,
-            tactic.starterCId
-        )
-        return startingIds.mapNotNull { rosterMap[it] }.filter { it.stateInjury > 0 }
+        return tactic.rotationIds.mapNotNull { rosterMap[it] }.filter { it.stateInjury > 0 }
     }
 
     fun advanceDay(
         autoAdjustIfInjured: Boolean = false,
-        onHaltOnInjury: (List<Player>) -> Unit = {}
+        onHaltOnInjury: (List<Player>) -> Unit = {},
+        onFinished: () -> Unit = {}
     ) {
         val currentGame = _game.value ?: return
         val isOffseason = currentGame.currentMatchday >= 226
-        val injuredStarters = if (isOffseason) emptyList() else getInjuredStartingPlayers()
+        val injuredRotation = if (isOffseason) emptyList() else getInjuredStartingPlayers()
 
-        if (!isOffseason && injuredStarters.isNotEmpty() && !autoAdjustIfInjured && !currentGame.autoLineupEnabled) {
-            onHaltOnInjury(injuredStarters)
+        if (!isOffseason && injuredRotation.isNotEmpty() && !autoAdjustIfInjured) {
+            onHaltOnInjury(injuredRotation)
             return
         }
 
         viewModelScope.launch {
             _isSimulating.value = true
-            if (!isOffseason && (autoAdjustIfInjured || currentGame.autoLineupEnabled)) {
-                optimizeUserLineup()
+            // Ensure single-day simulation ALWAYS runs in manual mode unless user explicitly requested auto-adjust
+            if (!isOffseason && autoAdjustIfInjured) {
+                val tactic = _userTactic.value
+                if (tactic != null) {
+                    val optimized = top.maary.basketmanager.re.domain.engine.LineupOptimizer.optimizeLineup(_userRoster.value, tactic)
+                    repository.updateTactic(optimized)
+                    _userTactic.value = optimized
+                }
+            }
+            if (currentGame.autoLineupEnabled) {
+                val manualGame = currentGame.copy(autoLineupEnabled = false)
+                repository.updateGame(manualGame)
+                _game.value = manualGame
             }
             _simulationProgressText.value = "Simulating Day ${currentGame.currentMatchday}..."
             val updated = repository.advanceMatchday(currentGame.id)
             _game.value = updated
             refreshGameData(updated)
+            _newsScrollVersion.value += 1
             _isSimulating.value = false
+            onFinished()
         }
     }
 
@@ -336,6 +354,7 @@ class GameDashboardViewModel(
             val updated = repository.advanceMatchday(currentGame.id)
             _game.value = updated
             refreshGameData(updated)
+            _newsScrollVersion.value += 1
             _isSimulating.value = false
             onComplete()
         }
@@ -344,24 +363,48 @@ class GameDashboardViewModel(
     fun autoSimulateToMatchday(
         targetDay: Int,
         autoLineup: Boolean = false,
+        onPaused: (String) -> Unit = {},
         onFinished: (String) -> Unit = {}
     ) {
         val currentGame = _game.value ?: return
         viewModelScope.launch {
             _isSimulating.value = true
+            // Persist exact user choice (Auto vs Manual) synchronously before repository simulation
+            val configuredGame = currentGame.copy(autoLineupEnabled = autoLineup)
+            repository.updateGame(configuredGame)
+            _game.value = configuredGame
+
             if (autoLineup) {
-                toggleAutoLineup(true)
-                optimizeUserLineup()
+                val tactic = _userTactic.value
+                if (tactic != null) {
+                    val optimized = top.maary.basketmanager.re.domain.engine.LineupOptimizer.optimizeLineup(_userRoster.value, tactic)
+                    repository.updateTactic(optimized)
+                    _userTactic.value = optimized
+                }
             }
+
             var lastMsg = "Simulation Complete"
-            val updated = repository.autoSimulateTo(currentGame.id, targetDay) { day, msg ->
+            var updated = repository.autoSimulateTo(currentGame.id, targetDay) { _, msg ->
                 _simulationProgressText.value = msg
                 lastMsg = msg
             }
+
+            // Restore manual lineup mode after multi-day batch so future single-day plays never force auto-lineup
+            if (updated.autoLineupEnabled) {
+                updated = updated.copy(autoLineupEnabled = false)
+                repository.updateGame(updated)
+            }
+
             _game.value = updated
             refreshGameData(updated)
+            _newsScrollVersion.value += 1
             _isSimulating.value = false
-            onFinished(lastMsg)
+
+            if (lastMsg.startsWith("PAUSED")) {
+                onPaused(lastMsg)
+            } else {
+                onFinished(lastMsg)
+            }
         }
     }
 
@@ -369,6 +412,15 @@ class GameDashboardViewModel(
         viewModelScope.launch {
             repository.updateTactic(tactic)
             _userTactic.value = tactic
+            _allTactics.value = _allTactics.value.toMutableMap().apply { put(tactic.teamId, tactic) }
+        }
+    }
+
+    fun ensureSeasonProspects() {
+        val g = _game.value ?: return
+        viewModelScope.launch {
+            repository.ensureSeasonProspects(g.id)
+            _draftProspects.value = repository.getDraftProspects(g.id)
         }
     }
 

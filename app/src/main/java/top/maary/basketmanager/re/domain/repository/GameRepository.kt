@@ -29,10 +29,12 @@ interface GameRepository {
 
     // Tactics
     suspend fun getTactic(teamId: Long): Tactic?
+    suspend fun getAllTactics(gameId: Long): Map<Long, Tactic>
     suspend fun updateTactic(tactic: Tactic)
     suspend fun autoOptimizeLineup(teamId: Long): Tactic
 
     // Matches & Results
+    suspend fun getAllMatches(gameId: Long): List<Match>
     suspend fun getMatchesForDay(gameId: Long, matchday: Int): List<Match>
     suspend fun getTeamMatches(gameId: Long, teamId: Long): List<Match>
     suspend fun getMatch(matchId: Long): Match?
@@ -53,6 +55,7 @@ interface GameRepository {
     // Draft & Trade
     suspend fun getDraftPicks(gameId: Long): List<DraftPick>
     suspend fun getDraftProspects(gameId: Long): List<Player>
+    suspend fun ensureSeasonProspects(gameId: Long)
     suspend fun ensureDraftInitialized(gameId: Long)
     suspend fun releaseUnrenewedPlayers(gameId: Long): Int
     suspend fun executeTrade(proposal: TradeProposal): TradeEvaluationResult

@@ -163,6 +163,23 @@ object PlayerDevelopmentEngine {
         }
 
         for (player in players) {
+            // Upcoming draft class prospects generated at season start (17..20) age +1 to 18..21 for Draft, never retiring or gaining pro experience
+            val isUpcomingDraftProspect = player.teamId == null &&
+                player.yearsContract == 0 &&
+                player.yearsExperience == 0 &&
+                player.age <= 21
+            if (isUpcomingDraftProspect) {
+                active.add(
+                    player.copy(
+                        age = player.age + 1,
+                        stateEnergy = 99,
+                        stateForm = Random.nextInt(40, 70),
+                        stateInjury = 0
+                    )
+                )
+                continue
+            }
+
             val age = player.age + 1
             val contract = (player.yearsContract - 1).coerceAtLeast(0)
             val ovr = player.overallRating

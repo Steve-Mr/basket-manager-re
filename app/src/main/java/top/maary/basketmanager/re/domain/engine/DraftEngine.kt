@@ -85,7 +85,11 @@ object DraftEngine {
         }
     }
 
-    fun generateDraftProspects(gameId: Long, count: Int = 90): List<Player> {
+    fun generateDraftProspects(
+        gameId: Long,
+        count: Int = 90,
+        isPreSeasonPreview: Boolean = false
+    ): List<Player> {
         val prospects = mutableListOf<Player>()
         for (i in 0 until count) {
             val isSpecial = (i < 2 && Random.nextInt(20) == 0)
@@ -102,7 +106,8 @@ object DraftEngine {
             } else Position.NONE
 
             val potential = if (isSpecial) 10 else Random.nextInt(3, 10)
-            val age = if (isSpecial) 19 else Random.nextInt(19, 23)
+            val draftAge = if (isSpecial) 18 else Random.nextInt(18, 22)
+            val age = if (isPreSeasonPreview) draftAge - 1 else draftAge
             val baseBonus = if (isSpecial) 16 else (potential * 2)
             val archetype = DraftArchetype.randomFor(pos1)
 
