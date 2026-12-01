@@ -41,7 +41,7 @@ fun OffseasonScreen(
     val userTeam by viewModel.userTeam.collectAsState()
     val allTeams by viewModel.allTeams.collectAsState()
     val roster by viewModel.userRoster.collectAsState()
-    val allPlayers by viewModel.allPlayers.collectAsState()
+    val newsList by viewModel.news.collectAsState()
 
     val currentDay = game?.currentMatchday ?: 226
     val currentSeason = game?.currentSeason ?: 1
@@ -49,9 +49,10 @@ fun OffseasonScreen(
     val currentPhaseIndex = when {
         currentDay <= 226 -> 0 // Retirements
         currentDay in 227..229 -> 1 // Renewals
-        currentDay == 230 -> 2 // Draft
-        currentDay in 231..233 -> 3 // Free Agency
-        else -> 4 // Kickoff
+        currentDay == 230 -> 2 // Trade Day
+        currentDay in 231..232 -> 3 // Draft
+        currentDay == 233 -> 4 // Free Agency
+        else -> 5 // Kickoff
     }
 
     var selectedTab by remember(currentPhaseIndex) { mutableIntStateOf(currentPhaseIndex) }
@@ -81,12 +82,9 @@ fun OffseasonScreen(
         return if (amount >= 1_000_000) "$${String.format("%.2f", amount / 1_000_000.0)}M" else "$${amount / 1_000}K"
     }
 
-    // Veteran Retirements across the league
-    val retiredPlayers = remember(allPlayers) {
-        allPlayers.filter { it.age >= 36 && it.overallRating <= 72 }
+    val retirementNews = remember(newsList) {
+        newsList.firstOrNull { it.title.contains("Retirements", ignoreCase = true) }
     }
-
-    val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
 
     Column(
         modifier = Modifier
@@ -113,7 +111,7 @@ fun OffseasonScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Season $currentSeason Offseason • Phase ${currentPhaseIndex + 1}/5 (Day $currentDay)",
+                            text = "Season $currentSeason Offseason • Phase ${currentPhaseIndex + 1}/6 (Day $currentDay)",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         )
@@ -144,23 +142,23 @@ fun OffseasonScreen(
             selectedTabIndex = selectedTab,
             edgePadding = 0.dp
         ) {
-            // Tab 0: Retirements
+            // Tab 0: Retirements (Day 226)
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
                 text = {
                     Text(
-                        if (currentDay > 226) "✓ 1. Retirements" else "1. Retirements",
+                        if (currentDay > 226) "Done: Retirements" else "Retirements",
                         fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             )
 
-            // Tab 1: Renewals
+            // Tab 1: Renewals (Days 227..229)
             val tab1Title = when {
-                currentDay > 229 -> "✓ 2. Renewals"
-                currentDay in 227..229 -> "2. Renewals (${expiringPlayers.size})"
-                else -> "🔒 2. Renewals"
+                currentDay > 229 -> "Done: Renewals"
+                currentDay in 227..229 -> "Renewals (${expiringPlayers.size})"
+                else -> "Renewals"
             }
             Tab(
                 selected = selectedTab == 1,
@@ -175,11 +173,10 @@ fun OffseasonScreen(
                 }
             )
 
-            // Tab 2: Draft
+            // Tab 2: Trade Day (Day 230)
             val tab2Title = when {
-                currentDay > 230 -> "✓ 3. Draft"
-                currentDay == 230 -> "3. Rookie Draft"
-                else -> "🔒 3. Draft"
+                currentDay > 230 -> "Done: Trade Day"
+                else -> "Trade Day"
             }
             Tab(
                 selected = selectedTab == 2,
@@ -194,11 +191,12 @@ fun OffseasonScreen(
                 }
             )
 
-            // Tab 3: Free Agency
+            // Tab 3: Draft (Days 231..232)
             val tab3Title = when {
-                currentDay > 233 -> "✓ 4. Free Agency"
-                currentDay in 231..233 -> "4. Free Agency"
-                else -> "🔒 4. Free Agency"
+                currentDay > 232 -> "Done: Draft"
+                currentDay == 231 -> "Draft R1"
+                currentDay == 232 -> "Draft R2"
+                else -> "Draft"
             }
             Tab(
                 selected = selectedTab == 3,
@@ -213,8 +211,11 @@ fun OffseasonScreen(
                 }
             )
 
-            // Tab 4: Kickoff
-            val tab4Title = if (currentPhaseIndex >= 4) "5. Season ${currentSeason + 1}" else "🔒 5. Season ${currentSeason + 1}"
+            // Tab 4: Free Agency (Day 233)
+            val tab4Title = when {
+                currentDay > 233 -> "Done: Free Agency"
+                else -> "Free Agency"
+            }
             Tab(
                 selected = selectedTab == 4,
                 onClick = { if (currentPhaseIndex >= 4) selectedTab = 4 },
@@ -227,6 +228,20 @@ fun OffseasonScreen(
                     )
                 }
             )
+
+            // Tab 5: Kickoff (Day 234)
+            Tab(
+                selected = selectedTab == 5,
+                onClick = { if (currentPhaseIndex >= 5) selectedTab = 5 },
+                enabled = currentPhaseIndex >= 5,
+                text = {
+                    Text(
+                        "Season ${currentSeason + 1}",
+                        color = if (currentPhaseIndex < 5) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else Color.Unspecified,
+                        fontWeight = if (selectedTab == 5) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -234,7 +249,7 @@ fun OffseasonScreen(
         // PHASE CONTENT
         when (selectedTab) {
             0 -> {
-                // PHASE 0: RETIREMENTS
+                // PHASE 0: RETIREMENTS (Day 226)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -247,8 +262,8 @@ fun OffseasonScreen(
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text("Veteran Retirements (Season $currentSeason)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Text(
-                                    text = if (currentDay > 226) "Phase Finished • Retired veterans have been archived from active rosters."
-                                    else "The following veterans have announced their retirement from professional basketball.",
+                                    text = if (currentDay > 226) "End-of-season retirements, player aging, and salary cap adjustments have been processed."
+                                    else "Advance from Day 226 to process league retirements, player aging, contract year decrements, and new salary caps.",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -256,41 +271,22 @@ fun OffseasonScreen(
                         }
                     }
 
-                    if (retiredPlayers.isEmpty()) {
-                        item {
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Text("No veteran players announced retirement this season.", modifier = Modifier.padding(16.dp), fontSize = 13.sp)
-                            }
-                        }
-                    } else {
-                        items(retiredPlayers) { player ->
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedPlayerForDetail = player },
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        RatingBadge(rating = player.overallRating)
-                                        Column {
-                                            Text(text = player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text(
-                                                text = "${player.positionFirst.shortName} • Age ${player.age} • ${teamMap[player.teamId]?.name ?: "Free Agent"}",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Surface(shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                        Text("Retired 🎖️", fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                    }
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (retirementNews != null) {
+                                    Text(retirementNews.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(
+                                        text = retirementNews.body,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (currentDay <= 226) "Pending end-of-season processing." else "No retirement report recorded for this offseason.",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -314,7 +310,7 @@ fun OffseasonScreen(
                                 if (isAdvancingPhase) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                                 } else {
-                                    Text("Finalize Retirements & Begin Contract Negotiations >", fontWeight = FontWeight.Bold)
+                                    Text("Process Retirements & Begin Renewals", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -464,7 +460,7 @@ fun OffseasonScreen(
                                 if (isAdvancingPhase) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                                 } else {
-                                    Text("Finalize Contracts & Proceed to Draft >", fontWeight = FontWeight.Bold)
+                                    Text("Finalize Contracts & Proceed to Trade Day", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -473,10 +469,10 @@ fun OffseasonScreen(
             }
 
             2 -> {
-                // PHASE 2: ROOKIE DRAFT
+                // PHASE 2: TRADE DAY (Day 230)
                 Column(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.weight(1f)) {
-                        LiveDraftCeremonyScreen(viewModel = viewModel)
+                        TradeScreen(viewModel = viewModel)
                     }
 
                     if (currentDay == 230) {
@@ -495,7 +491,7 @@ fun OffseasonScreen(
                             if (isAdvancingPhase) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                             } else {
-                                Text("Finalize Draft & Open Free Agency >", fontWeight = FontWeight.Bold)
+                                Text("End Trade Day & Begin Rookie Draft", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -503,17 +499,35 @@ fun OffseasonScreen(
             }
 
             3 -> {
-                // PHASE 3: FREE AGENCY
+                // PHASE 3: ROOKIE DRAFT (Days 231..232)
                 Column(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.weight(1f)) {
-                        FreeAgencyScreen(viewModel = viewModel)
+                        LiveDraftCeremonyScreen(viewModel = viewModel)
                     }
 
-                    if (currentDay in 231..233) {
+                    if (currentDay == 231) {
                         Button(
                             onClick = {
                                 isAdvancingPhase = true
-                                viewModel.autoSimulateToMatchday(234) {
+                                viewModel.autoSimulateToMatchday(232) {
+                                    isAdvancingPhase = false
+                                }
+                            },
+                            enabled = !isAdvancingPhase,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(46.dp)
+                        ) {
+                            if (isAdvancingPhase) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            } else {
+                                Text("Proceed to Draft Round 2", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else if (currentDay == 232) {
+                        Button(
+                            onClick = {
+                                isAdvancingPhase = true
+                                viewModel.autoSimulateToMatchday(233) {
                                     isAdvancingPhase = false
                                     selectedTab = 4
                                 }
@@ -525,7 +539,7 @@ fun OffseasonScreen(
                             if (isAdvancingPhase) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                             } else {
-                                Text("Finalize Free Agency & Prepare for Season ${currentSeason + 1} >", fontWeight = FontWeight.Bold)
+                                Text("Finalize Draft & Open Free Agency", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -533,7 +547,38 @@ fun OffseasonScreen(
             }
 
             4 -> {
-                // PHASE 4: START NEXT SEASON
+                // PHASE 4: FREE AGENCY (Day 233)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        FreeAgencyScreen(viewModel = viewModel)
+                    }
+
+                    if (currentDay == 233) {
+                        Button(
+                            onClick = {
+                                isAdvancingPhase = true
+                                viewModel.autoSimulateToMatchday(234) {
+                                    isAdvancingPhase = false
+                                    selectedTab = 5
+                                }
+                            },
+                            enabled = !isAdvancingPhase,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(46.dp)
+                        ) {
+                            if (isAdvancingPhase) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            } else {
+                                Text("Proceed to Season ${currentSeason + 1} Kickoff", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            5 -> {
+                // PHASE 5: START NEXT SEASON (Day 234)
+                val needsMorePlayers = roster.size < 13
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -555,7 +600,7 @@ fun OffseasonScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Rosters, Draft, and Financial books are finalized.\nReady to generate new 82-game fixtures and begin the next regular season campaign!",
+                        text = "Rosters, Draft, and Financial books are finalized.\nReady to generate new 82-game fixtures and begin the next regular season campaign.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -569,9 +614,32 @@ fun OffseasonScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Franchise Ready Check:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("• Active Roster: ${contractedRoster.size} Players signed", fontSize = 12.sp)
+                            Text("• Active Roster: ${roster.size} Players (Minimum 13 required)", fontSize = 12.sp)
                             Text("• Total Guaranteed Payroll: ${formatMoney(totalPayroll)}", fontSize = 12.sp)
                             Text("• Remaining Cap Room: ${formatMoney(capSpace)}", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (needsMorePlayers) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Roster below 13 players (${roster.size}/13). Sign Free Agents before tip-off.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                TextButton(
+                                    onClick = { selectedTab = 4 },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Go to Free Agency")
+                                }
+                            }
                         }
                     }
 
@@ -585,7 +653,7 @@ fun OffseasonScreen(
                                 onNavigateToNewSeason()
                             }
                         },
-                        enabled = !isAdvancingPhase,
+                        enabled = !isAdvancingPhase && !needsMorePlayers,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -596,7 +664,7 @@ fun OffseasonScreen(
                         } else {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Tip-Off Season ${currentSeason + 1}!", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("Tip-Off Season ${currentSeason + 1}", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -611,7 +679,7 @@ fun OffseasonScreen(
             title = { Text("Confirm Contract Phase Finalization") },
             text = {
                 Text(
-                    "You have " + expiringPlayers.size + " unrenewed player(s) on your roster.\n\nIf you proceed to the Draft now, these players will immediately depart from your team and become Free Agents. Are you sure you want to proceed?"
+                    "You have " + expiringPlayers.size + " unrenewed player(s) on your roster.\n\nIf you proceed to Trade Day now, these players will immediately depart from your team and become Free Agents. Are you sure you want to proceed?"
                 )
             },
             confirmButton = {
@@ -625,7 +693,7 @@ fun OffseasonScreen(
                         }
                     }
                 ) {
-                    Text("Proceed to Draft")
+                    Text("Proceed to Trade Day")
                 }
             },
             dismissButton = {
@@ -662,7 +730,7 @@ fun OffseasonScreen(
     negotiationFeedback?.let { (accepted, msg) ->
         AlertDialog(
             onDismissRequest = { negotiationFeedback = null },
-            title = { Text(if (accepted) "Offer Accepted! ✅" else "Offer Rejected ❌") },
+            title = { Text(if (accepted) "Offer Accepted" else "Offer Rejected") },
             text = { Text(msg) },
             confirmButton = {
                 Button(onClick = { negotiationFeedback = null }) {

@@ -46,6 +46,7 @@ private data class NewsM3Theme(
 fun DashboardScreen(
     viewModel: GameDashboardViewModel,
     onNavigateToRoster: () -> Unit,
+    onNavigateToLineup: () -> Unit = {},
     onNavigateToStandings: () -> Unit,
     onNavigateToTeamDetail: (Long) -> Unit,
     onNavigateToOffseason: () -> Unit = {}
@@ -828,6 +829,53 @@ fun DashboardScreen(
             playoffStats = viewModel.getPlayerPlayoffStats(player.id),
             onSwapPosition = if (player.teamId == userTeam?.id) { { viewModel.swapPlayerPositions(it) } } else null,
             onDismiss = { selectedPlayerForDetail = null }
+        )
+    }
+
+    injuredStartersAlert?.let { injuredList ->
+        AlertDialog(
+            onDismissRequest = { injuredStartersAlert = null },
+            title = { Text("Injured Starters") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Manual lineup mode is active, and the following starting player(s) are currently injured:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    injuredList.forEach { p ->
+                        Text(
+                            text = "• ${p.name} (${p.positionFirst.shortName}) — ${p.stateInjury}d out",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            injuredStartersAlert = null
+                            onNavigateToLineup()
+                        },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Edit Lineup Manually")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        injuredStartersAlert = null
+                        viewModel.advanceDay(autoAdjustIfInjured = true)
+                    }
+                ) {
+                    Text("Auto-Adjust & Play")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { injuredStartersAlert = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

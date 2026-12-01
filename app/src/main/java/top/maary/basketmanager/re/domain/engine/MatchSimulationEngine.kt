@@ -57,8 +57,41 @@ object MatchSimulationEngine {
         assignMinutes(localStarters, localReserves, localTactic.benchImportance, boxScores)
         assignMinutes(visitorStarters, visitorReserves, visitorTactic.benchImportance, boxScores)
 
-        val localBaseMod = if (isPlayoffs) 2 else 1
-        val visitorBaseMod = 0
+        val localSlotPositions = buildSlotPositionMap(localTactic)
+        val visitorSlotPositions = buildSlotPositionMap(visitorTactic)
+        val localStarterIds = localStarters.map { it.id }.toSet()
+
+        var localBaseMod = if (isPlayoffs) 2 else 1
+        var visitorBaseMod = 0
+
+        var localAllSum = 0.0
+        var localAgeSum = 0.0
+        localRotation.forEach { p ->
+            val slotPos = localSlotPositions[p.id] ?: p.positionFirst
+            val posSkill = p.calculateAverageSkill(slotPos, attack = true, defense = true)
+            if (posSkill >= 90.0) localBaseMod++
+            localAllSum += posSkill * if (p.id in localStarterIds) 2 else 1
+            localAgeSum += p.age
+        }
+        val localAllAvg = if (localRotation.isNotEmpty()) localAllSum / localRotation.size else 0.0
+        val localAgeAvg = if (localRotation.isNotEmpty()) localAgeSum / localRotation.size else 25.0
+
+        val visitorStarterIds = visitorStarters.map { it.id }.toSet()
+        var visitorAllSum = 0.0
+        var visitorAgeSum = 0.0
+        visitorRotation.forEach { p ->
+            val slotPos = visitorSlotPositions[p.id] ?: p.positionFirst
+            val posSkill = p.calculateAverageSkill(slotPos, attack = true, defense = true)
+            if (posSkill >= 90.0) visitorBaseMod++
+            visitorAllSum += posSkill * if (p.id in visitorStarterIds) 2 else 1
+            visitorAgeSum += p.age
+        }
+        val visitorAllAvg = if (visitorRotation.isNotEmpty()) visitorAllSum / visitorRotation.size else 0.0
+        val visitorAgeAvg = if (visitorRotation.isNotEmpty()) visitorAgeSum / visitorRotation.size else 25.0
+
+        val bonoAverageAge = if (!isPlayoffs) ((localAgeAvg - visitorAgeAvg) / 2.0).toInt() else 0
+        val bonoAverageAll = ((localAllAvg - visitorAllAvg) / 2.0).toInt()
+        val strengthDiffAbs = kotlin.math.abs(localAllAvg - visitorAllAvg).toInt()
 
         val localModAttack = mutableMapOf<Long, Int>()
         val localModDefense = mutableMapOf<Long, Int>()
@@ -71,8 +104,13 @@ object MatchSimulationEngine {
             else if (p.id == localTactic.starTwoPlayerId) bonus += 2
             else if (p.id == localTactic.starThreePlayerId) bonus += 1
 
-            localModAttack[p.id] = localTactic.gameType + localBaseMod + p.getPenalty(p.positionFirst) + bonus
-            localModDefense[p.id] = (-localTactic.gameType) + localBaseMod + p.getPenalty(p.positionFirst) + bonus
+            val slotPos = localSlotPositions[p.id] ?: p.positionFirst
+            val penalty = p.getPenalty(slotPos)
+            val isStarter = p.id in localStarterIds
+            val attAllBonus = if (isStarter) bonoAverageAll else 0
+
+            localModAttack[p.id] = localTactic.gameType + localBaseMod + penalty + bonus + bonoAverageAge + attAllBonus
+            localModDefense[p.id] = (-localTactic.gameType) + localBaseMod + penalty + bonus + bonoAverageAge + bonoAverageAll
         }
 
         visitorRotation.forEach { p ->
@@ -81,8 +119,11 @@ object MatchSimulationEngine {
             else if (p.id == visitorTactic.starTwoPlayerId) bonus += 2
             else if (p.id == visitorTactic.starThreePlayerId) bonus += 1
 
-            visitorModAttack[p.id] = visitorTactic.gameType + visitorBaseMod + p.getPenalty(p.positionFirst) + bonus
-            visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + p.getPenalty(p.positionFirst) + bonus
+            val slotPos = visitorSlotPositions[p.id] ?: p.positionFirst
+            val penalty = p.getPenalty(slotPos)
+
+            visitorModAttack[p.id] = visitorTactic.gameType + visitorBaseMod + penalty + bonus
+            visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + penalty + bonus
         }
 
         val ruleteEngine = RuleteEngine(
@@ -98,7 +139,9 @@ object MatchSimulationEngine {
             localDefenseMods = localModDefense,
             visitorAttackMods = visitorModAttack,
             visitorDefenseMods = visitorModDefense,
-            boxScores = boxScores
+            boxScores = boxScores,
+            localSlotPositions = localSlotPositions,
+            visitorSlotPositions = visitorSlotPositions
         )
 
         val injuryMap = mutableMapOf<Long, Int>()
@@ -125,20 +168,30 @@ object MatchSimulationEngine {
             val attackTeam = if (isLocalAttack) localTeam else visitorTeam
             val defenseTeam = if (isLocalAttack) visitorTeam else localTeam
             val attackTactic = if (isLocalAttack) localTactic else visitorTactic
+            val defenseTactic = if (isLocalAttack) visitorTactic else localTactic
             val attackMods = if (isLocalAttack) localModAttack else visitorModAttack
             val defenseMods = if (isLocalAttack) visitorModDefense else localModDefense
+            val reverseAttackMods = if (isLocalAttack) visitorModAttack else localModAttack
+            val reverseDefenseMods = if (isLocalAttack) localModDefense else visitorModDefense
             val canInjure = if (isLocalAttack) localCanInjure else visitorCanInjure
+            val canInjureDefense = if (isLocalAttack) visitorCanInjure else localCanInjure
 
             playSinglePossessionAuthentic(
                 attackTeam = attackTeam,
                 defenseTeam = defenseTeam,
                 attackTactic = attackTactic,
+                defenseTactic = defenseTactic,
                 attackMods = attackMods,
                 defenseMods = defenseMods,
+                reverseAttackMods = reverseAttackMods,
+                reverseDefenseMods = reverseDefenseMods,
                 canInjure = canInjure,
+                canInjureDefense = canInjureDefense,
+                strengthDiffAbs = strengthDiffAbs,
                 rulete = ruleteEngine,
                 boxScores = boxScores,
-                injuryMap = injuryMap
+                injuryMap = injuryMap,
+                recursionDepth = 0
             )
 
             if (posIdx == possessions - 1) {
@@ -385,16 +438,37 @@ object MatchSimulationEngine {
         )
     }
 
+    private fun buildSlotPositionMap(tactic: Tactic): Map<Long, Position> {
+        val map = mutableMapOf<Long, Position>()
+        tactic.starterPgId?.let { map[it] = Position.POINT_GUARD }
+        tactic.starterSgId?.let { map[it] = Position.SHOOTING_GUARD }
+        tactic.starterSfId?.let { map[it] = Position.SMALL_FORWARD }
+        tactic.starterPfId?.let { map[it] = Position.POWER_FORWARD }
+        tactic.starterCId?.let { map[it] = Position.CENTER }
+        tactic.reservePgId?.let { map[it] = Position.POINT_GUARD }
+        tactic.reserveSgId?.let { map[it] = Position.SHOOTING_GUARD }
+        tactic.reserveSfId?.let { map[it] = Position.SMALL_FORWARD }
+        tactic.reservePfId?.let { map[it] = Position.POWER_FORWARD }
+        tactic.reserveCId?.let { map[it] = Position.CENTER }
+        return map
+    }
+
     private fun playSinglePossessionAuthentic(
         attackTeam: Team,
         defenseTeam: Team,
         attackTactic: Tactic,
+        defenseTactic: Tactic,
         attackMods: Map<Long, Int>,
         defenseMods: Map<Long, Int>,
+        reverseAttackMods: Map<Long, Int>,
+        reverseDefenseMods: Map<Long, Int>,
         canInjure: Boolean,
+        canInjureDefense: Boolean,
+        strengthDiffAbs: Int,
         rulete: RuleteEngine,
         boxScores: MutableMap<Long, MatchResultBuilder>,
-        injuryMap: MutableMap<Long, Int>
+        injuryMap: MutableMap<Long, Int>,
+        recursionDepth: Int = 0
     ) {
         // 1. Injury roll (only if healthy players > 12)
         if (canInjure && skillAttempt(3)) {
@@ -522,12 +596,61 @@ object MatchSimulationEngine {
             } else if (skillAttempt(76)) {
                 val attRebounder = rulete.getRulete(4, attackTeam.id)
                 val defRebounder = rulete.getRulete(4, defenseTeam.id)
-                if (attRebounder != null && defRebounder != null &&
+                val attackGrabbed = attRebounder != null && defRebounder != null &&
                     attRebounder.skillRebound + (attackMods[attRebounder.id] ?: 0) + getRandomGauss() >
-                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + getRandomGauss()) {
-                    boxScores[attRebounder.id]?.rebounds = (boxScores[attRebounder.id]?.rebounds ?: 0) + 1
+                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + getRandomGauss()
+                if (attackGrabbed) {
+                    boxScores[attRebounder!!.id]?.rebounds = (boxScores[attRebounder.id]?.rebounds ?: 0) + 1
                 } else if (defRebounder != null) {
                     boxScores[defRebounder.id]?.rebounds = (boxScores[defRebounder.id]?.rebounds ?: 0) + 1
+                }
+
+                // Authentic BM15 loseManyPoints second-chance possession when trailing team grabs rebound
+                if (recursionDepth < 2) {
+                    val reboundIsAttack = attackGrabbed
+                    val reboundTeamId = if (reboundIsAttack) attackTeam.id else defenseTeam.id
+                    val otherTeamId = if (reboundIsAttack) defenseTeam.id else attackTeam.id
+                    val reboundTeamPts = boxScores.values.filter { it.teamId == reboundTeamId }.sumOf { it.calculatePoints() }
+                    val otherTeamPts = boxScores.values.filter { it.teamId == otherTeamId }.sumOf { it.calculatePoints() }
+                    if (reboundTeamPts + strengthDiffAbs + 2 < otherTeamPts) {
+                        if (reboundIsAttack) {
+                            playSinglePossessionAuthentic(
+                                attackTeam = attackTeam,
+                                defenseTeam = defenseTeam,
+                                attackTactic = attackTactic,
+                                defenseTactic = defenseTactic,
+                                attackMods = attackMods,
+                                defenseMods = defenseMods,
+                                reverseAttackMods = reverseAttackMods,
+                                reverseDefenseMods = reverseDefenseMods,
+                                canInjure = canInjure,
+                                canInjureDefense = canInjureDefense,
+                                strengthDiffAbs = strengthDiffAbs,
+                                rulete = rulete,
+                                boxScores = boxScores,
+                                injuryMap = injuryMap,
+                                recursionDepth = recursionDepth + 1
+                            )
+                        } else {
+                            playSinglePossessionAuthentic(
+                                attackTeam = defenseTeam,
+                                defenseTeam = attackTeam,
+                                attackTactic = defenseTactic,
+                                defenseTactic = attackTactic,
+                                attackMods = reverseAttackMods,
+                                defenseMods = reverseDefenseMods,
+                                reverseAttackMods = attackMods,
+                                reverseDefenseMods = defenseMods,
+                                canInjure = canInjureDefense,
+                                canInjureDefense = canInjure,
+                                strengthDiffAbs = strengthDiffAbs,
+                                rulete = rulete,
+                                boxScores = boxScores,
+                                injuryMap = injuryMap,
+                                recursionDepth = recursionDepth + 1
+                            )
+                        }
+                    }
                 }
             }
         }

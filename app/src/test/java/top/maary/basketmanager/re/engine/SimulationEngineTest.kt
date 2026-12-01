@@ -202,7 +202,7 @@ class SimulationEngineTest {
         val avgPg3pt = pgProspects.map { it.skillShotExterior }.average()
         val avgPgPass = pgProspects.map { it.skillPass }.average()
 
-        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 55), actual: $avgPgMid", avgPgMid >= 55.0)
+        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 45), actual: $avgPgMid", avgPgMid >= 45.0)
         assertTrue("PG 3PT (Shot Exterior) should be strong (avg >= 60), actual: $avgPg3pt", avgPg3pt >= 60.0)
         assertTrue("PG Passing should be elite (avg >= 65), actual: $avgPgPass", avgPgPass >= 65.0)
 
@@ -214,7 +214,7 @@ class SimulationEngineTest {
         val avgCBlk = cProspects.map { it.skillBlock }.average()
         assertTrue("Center paint scoring should be high (avg >= 65), actual: $avgCMid", avgCMid >= 65.0)
         assertTrue("Center rebounding should be high (avg >= 65), actual: $avgCReb", avgCReb >= 65.0)
-        assertTrue("Center blocking should be high (avg >= 65), actual: $avgCBlk", avgCBlk >= 65.0)
+        assertTrue("Center blocking should be strong (avg >= 60), actual: $avgCBlk", avgCBlk >= 60.0)
     }
 
     @Test
@@ -465,11 +465,13 @@ class SimulationEngineTest {
         val pickA = DraftPick(id = 1, gameId = 1, originalTeamId = 1, currentTeamId = 1, round = 1)
         val pickB = DraftPick(id = 2, gameId = 1, originalTeamId = 2, currentTeamId = 2, round = 2)
 
-        val rosterA = listOf(playerA1, playerA2, playerA3) + (6..16).map { i ->
-            Player(id = i.toLong(), gameId = 1, teamId = 1, name = "RosterA $i", age = 25, yearsContract = 2, positionFirst = Position.PG, salary = 2_000_000, potential = 5, skillPhysique = 74, skillBlock = 60, skillSteal = 60, skillRebound = 60, skillPass = 70, skillShotInterior = 70, skillShotExterior = 70, skillShotFree = 70)
+        val rosterA = listOf(playerA1, playerA2, playerA3) + (6..18).map { i ->
+            val pos = Position.fromId(((i - 6) % 5) + 1)
+            Player(id = i.toLong(), gameId = 1, teamId = 1, name = "RosterA $i", age = 25, yearsContract = 2, positionFirst = pos, salary = 2_000_000, potential = 5, skillPhysique = 74, skillBlock = 60, skillSteal = 60, skillRebound = 60, skillPass = 70, skillShotInterior = 70, skillShotExterior = 70, skillShotFree = 70)
         }
-        val rosterB = listOf(playerB1, playerB2) + (17..28).map { i ->
-            Player(id = i.toLong(), gameId = 1, teamId = 2, name = "RosterB $i", age = 25, yearsContract = 2, positionFirst = Position.SF, salary = 2_000_000, potential = 5, skillPhysique = 74, skillBlock = 60, skillSteal = 60, skillRebound = 60, skillPass = 70, skillShotInterior = 70, skillShotExterior = 70, skillShotFree = 70)
+        val rosterB = listOf(playerB1, playerB2) + (19..33).map { i ->
+            val pos = Position.fromId(((i - 19) % 5) + 1)
+            Player(id = i.toLong(), gameId = 1, teamId = 2, name = "RosterB $i", age = 25, yearsContract = 2, positionFirst = pos, salary = 2_000_000, potential = 5, skillPhysique = 74, skillBlock = 60, skillSteal = 60, skillRebound = 60, skillPass = 70, skillShotInterior = 70, skillShotExterior = 70, skillShotFree = 70)
         }
 
         // Test Multi-Asset Trade (3 players + pick from A, 2 players + pick from B)
@@ -610,5 +612,91 @@ class SimulationEngineTest {
         assertNotNull(royNews)
         assertTrue(royNews!!.title.contains("Rookies of the Year"))
         assertTrue(royNews.body.contains("1."))
+    }
+
+    @Test
+    fun testAuthenticPositionSkillWeightsAndInitialCaps() {
+        assertEquals(15, Player.getBaseOfPosition(Position.PG.id, 6))
+        assertEquals(20, Player.getBaseOfPosition(Position.PG.id, 4))
+        assertEquals(35, Player.getBaseOfPosition(Position.SG.id, 7))
+        assertEquals(31, Player.getBaseOfPosition(Position.C.id, 1))
+        assertEquals(15, Player.getBaseOfPosition(Position.C.id, 7))
+        assertEquals(85_000_000, Team.getDefaultSalaryCap("BRO"))
+        assertEquals(85_000_000, Team.getDefaultSalaryCap("NYK"))
+        assertEquals(85_000_000, Team.getDefaultSalaryCap("LAL"))
+    }
+
+    @Test
+    fun testUnifiedSalaryFormula() {
+        val player = Player(
+            id = 500, gameId = 1, teamId = 1, name = "Max Star", age = 26, potential = 9,
+            yearsContract = 2, salary = 15_000_000, positionFirst = Position.SF, positionSecond = Position.PF,
+            skillPhysique = 85, skillBlock = 80, skillSteal = 82, skillRebound = 82,
+            skillPass = 85, skillShotInterior = 88, skillShotExterior = 88, skillShotFree = 86
+        )
+        assertEquals(
+            ContractEngine.calculateMarketDemandSalary(player, isHomeTeamRenewal = false).second,
+            FreeAgencyEngine.calculateExpectedSalary(player)
+        )
+    }
+
+    @Test
+    fun testTradeAuthenticConstraintsAndDynamicPicks() {
+        val teamA = Team(id = 1, name = "BOS", conference = Conference.EAST, division = Division.E1_ATLANTIC, salaryCap = 80_000_000)
+        val teamB = Team(id = 2, name = "LAL", conference = Conference.WEST, division = Division.W3_PACIFIC, salaryCap = 85_000_000)
+
+        fun makePlayer(id: Long, teamId: Long, pos: Position, skill: Int, salary: Int) = Player(
+            id = id, gameId = 1, teamId = teamId, name = "P$id", age = 26, potential = 7,
+            yearsContract = 2, salary = salary, positionFirst = pos,
+            skillPhysique = skill, skillBlock = skill, skillSteal = skill, skillRebound = skill,
+            skillPass = skill, skillShotInterior = skill, skillShotExterior = skill, skillShotFree = skill
+        )
+
+        val rosterA = (1..13).map { makePlayer(it.toLong(), 1, Position.fromId(((it - 1) % 5) + 1), 78, 6_500_000) }
+        // Team B only has 2 Centers -> trading one away must violate positional depth protection
+        val rosterB = (20..31).map { makePlayer(it.toLong(), 2, Position.fromId(((it - 20) % 4) + 1), 75, 5_000_000) } +
+            listOf(
+                makePlayer(32, 2, Position.CENTER, 76, 5_000_000),
+                makePlayer(33, 2, Position.CENTER, 74, 5_000_000)
+            )
+
+        val depthFail = TradeEvaluationEngine.evaluateTrade(
+            teamA = teamA,
+            teamB = teamB,
+            teamAPlayers = listOf(rosterA[0]), // PG
+            teamBPlayers = listOf(rosterB.last()), // Center
+            teamADraftPicks = emptyList(),
+            teamBDraftPicks = emptyList(),
+            teamARoster = rosterA,
+            teamBRoster = rosterB
+        )
+        assertFalse(depthFail.isAccepted)
+        assertTrue(depthFail.reasonMessage.contains("positional depth", ignoreCase = true))
+
+        // Over-cap salary dump allowed when salaryIn <= salaryOut
+        assertTrue(TradeEvaluationEngine.isSalaryCapValid(teamCap = 80_000_000, currentSalary = 84_500_000, salaryOut = 6_500_000, salaryIn = 5_000_000))
+        assertFalse(TradeEvaluationEngine.isSalaryCapValid(teamCap = 80_000_000, currentSalary = 84_500_000, salaryOut = 5_000_000, salaryIn = 6_500_000))
+
+        // Dynamic pick values: strongest team gets 1.0, weakest gets 4.0 (2 teams)
+        val dyn = TradeEvaluationEngine.calculateDynamicPickMarketValues(
+            teams = listOf(teamA, teamB),
+            teamPlayersMap = mapOf(teamA.id to rosterA, teamB.id to rosterB)
+        )
+        assertEquals(1.0, dyn[teamA.id]!!.first, 0.01)
+        assertEquals(4.0, dyn[teamB.id]!!.first, 0.01)
+    }
+
+    @Test
+    fun testRetirementOverloadCleanup() {
+        val pool = (1..660).map { i ->
+            Player(
+                id = i.toLong(), gameId = 1, teamId = null, name = "FA $i", age = 28, potential = 4,
+                yearsContract = 0, salary = 0, positionFirst = Position.PG,
+                skillPhysique = 60, skillBlock = 50, skillSteal = 55, skillRebound = 55,
+                skillPass = 60, skillShotInterior = 60, skillShotExterior = 60, skillShotFree = 65
+            )
+        }
+        val (_, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(pool)
+        assertTrue("Overload pool (> 650) should retire some low-OVR uncontracted FAs", retired.isNotEmpty())
     }
 }

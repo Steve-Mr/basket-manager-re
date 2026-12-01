@@ -138,58 +138,58 @@ data class Player(
             return when (skill) {
                 1 -> when (pos) { // Physique (Body & Stamina)
                     1 -> 25
-                    2 -> 26
-                    3 -> 28
-                    4 -> 32
-                    else -> 34
+                    2 -> 25
+                    3 -> 27
+                    4 -> 31
+                    else -> 31
                 }
                 2 -> when (pos) { // Block
                     1 -> 10
-                    2 -> 14
-                    3 -> 24
+                    2 -> 15
+                    3 -> 27
                     4 -> 31
-                    else -> 35
+                    else -> 31
                 }
                 3 -> when (pos) { // Steal
                     1 -> 30
-                    2 -> 28
-                    3 -> 25
-                    4 -> 18
-                    else -> 12
+                    2 -> 27
+                    3 -> 27
+                    4 -> 15
+                    else -> 10
                 }
                 4 -> when (pos) { // Rebound
-                    1 -> 14
-                    2 -> 18
-                    3 -> 26
-                    4 -> 32
+                    1 -> 20
+                    2 -> 20
+                    3 -> 27
+                    4 -> 31
                     else -> 35
                 }
                 5 -> when (pos) { // Pass
                     1 -> 35
-                    2 -> 28
-                    3 -> 25
+                    2 -> 30
+                    3 -> 27
                     4 -> 18
-                    else -> 16
+                    else -> 18
                 }
-                6 -> when (pos) { // Shot Interior (2PT / Mid-range & Paint Scoring)
-                    1 -> 25 // Calibrated PG mid-range & slashing
-                    2 -> 27 // Calibrated SG scoring
+                6 -> when (pos) { // Shot Interior
+                    1 -> 15
+                    2 -> 25
                     3 -> 28
-                    4 -> 32
+                    4 -> 33
                     else -> 35
                 }
-                7 -> when (pos) { // Shot Exterior (3PT)
+                7 -> when (pos) { // Shot Exterior
                     1 -> 30
-                    2 -> 33
+                    2 -> 35
                     3 -> 28
-                    4 -> 22
-                    else -> 14
+                    4 -> 25
+                    else -> 15
                 }
                 8 -> when (pos) { // Free Throw
                     1 -> 30
                     2 -> 30
                     3 -> 28
-                    4 -> 24
+                    4 -> 20
                     else -> 20
                 }
                 else -> 20

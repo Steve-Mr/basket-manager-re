@@ -378,8 +378,7 @@ fun FinancesScreen(
             onDismiss = { playerToExtend = null },
             onConfirmOffer = { years: Int, salary: Int, accepted: Boolean, feedbackMsg: String ->
                 if (accepted) {
-                    val totalYears = player.yearsContract + years
-                    viewModel.extendContract(player.id, totalYears, salary) {
+                    viewModel.extendContract(player.id, years, salary) {
                         playerToExtend = null
                         negotiationFeedback = Pair(true, feedbackMsg)
                     }
@@ -395,7 +394,7 @@ fun FinancesScreen(
     negotiationFeedback?.let { (accepted, msg) ->
         AlertDialog(
             onDismissRequest = { negotiationFeedback = null },
-            title = { Text(if (accepted) "Offer Accepted! ✅" else "Offer Rejected ❌") },
+            title = { Text(if (accepted) "Offer Accepted" else "Offer Rejected") },
             text = { Text(msg) },
             confirmButton = {
                 Button(onClick = { negotiationFeedback = null }) {

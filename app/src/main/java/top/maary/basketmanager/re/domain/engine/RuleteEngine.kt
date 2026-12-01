@@ -2,6 +2,7 @@ package top.maary.basketmanager.re.domain.engine
 
 import top.maary.basketmanager.re.domain.model.MatchResult
 import top.maary.basketmanager.re.domain.model.Player
+import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.domain.model.Tactic
 import top.maary.basketmanager.re.domain.model.Team
 import kotlin.random.Random
@@ -19,7 +20,9 @@ class RuleteEngine(
     private val localDefenseMods: Map<Long, Int>,
     private val visitorAttackMods: Map<Long, Int>,
     private val visitorDefenseMods: Map<Long, Int>,
-    private val boxScores: Map<Long, MatchResultBuilder>
+    private val boxScores: Map<Long, MatchResultBuilder>,
+    private val localSlotPositions: Map<Long, Position> = emptyMap(),
+    private val visitorSlotPositions: Map<Long, Position> = emptyMap()
 ) {
 
     fun getRulete(skillIndex: Int, teamId: Long): Player? {
@@ -63,7 +66,8 @@ class RuleteEngine(
         else if (player.id == tactic.starTwoPlayerId) minutesForPoints += 6
         else if (player.id == tactic.starThreePlayerId) minutesForPoints += 3
 
-        val posId = player.positionFirst.id
+        val slotMap = if (isLocal) localSlotPositions else visitorSlotPositions
+        val posId = (slotMap[player.id] ?: player.positionFirst).id
         val attackMod = if (isLocal) (localAttackMods[player.id] ?: 0) else (visitorAttackMods[player.id] ?: 0)
         val defenseMod = if (isLocal) (localDefenseMods[player.id] ?: 0) else (visitorDefenseMods[player.id] ?: 0)
 

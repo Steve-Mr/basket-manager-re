@@ -241,7 +241,7 @@ fun TradeScreen(
                                             cpuBids = null
                                             targetInquiryResult = null
                                         },
-                                        label = { Text("R${dp.round}", fontSize = 10.sp) }
+                                        label = { Text("R${dp.round} (${dp.marketValue.toInt()})", fontSize = 10.sp) }
                                     )
                                 }
                             }
@@ -324,7 +324,7 @@ fun TradeScreen(
                                             cpuBids = null
                                             targetInquiryResult = null
                                         },
-                                        label = { Text("R${dp.round}", fontSize = 10.sp) }
+                                        label = { Text("R${dp.round} (${dp.marketValue.toInt()})", fontSize = 10.sp) }
                                     )
                                 }
                             }
