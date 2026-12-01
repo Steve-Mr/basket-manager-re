@@ -24,6 +24,7 @@ fun RenewalsScreen(
 ) {
     val userTeam by viewModel.userTeam.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
+    val userTactic by viewModel.userTactic.collectAsState()
 
     val expiringPlayers = remember(userRoster) {
         userRoster.filter { it.yearsContract <= 1 }.sortedByDescending { it.overallRating }
@@ -79,10 +80,18 @@ fun RenewalsScreen(
                         4 -> stringResource(R.string.news_renewals_loyalty_4, player.shortName)
                         else -> stringResource(R.string.news_renewals_loyalty_5, player.shortName)
                     }
+                    val starRank = when (player.id) {
+                        userTactic?.starOnePlayerId -> 1
+                        userTactic?.starTwoPlayerId -> 2
+                        userTactic?.starThreePlayerId -> 3
+                        else -> null
+                    }
                     Bm15PlayerRow(
                         player = player,
                         index = idx,
                         mode = PlayerRowMode.CONTRACT,
+                        rotationSlot = userTactic?.findSlotForPlayer(player.id),
+                        starRank = starRank,
                         subtitleOverride = "${player.positionFirst.shortName} • $loyaltyMsg",
                         onClick = { negotiatingPlayer = player },
                         onLongClick = { onNavigateToPlayer(player.id) }

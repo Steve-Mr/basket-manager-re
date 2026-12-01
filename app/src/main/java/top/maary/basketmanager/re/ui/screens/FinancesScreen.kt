@@ -35,6 +35,7 @@ fun FinancesScreen(
     val allPlayers by viewModel.allPlayers.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
     val userTactic by viewModel.userTactic.collectAsState()
+    val allTactics by viewModel.allTactics.collectAsState()
 
     val isUser = teamId == userTeam?.id
     val team = remember(teamId, userTeam, allTeams) {
@@ -45,11 +46,9 @@ fun FinancesScreen(
         list.sortedByDescending { it.salary }
     }
 
-    var otherTactic by remember(teamId) { mutableStateOf<Tactic?>(null) }
-    LaunchedEffect(teamId, isUser) {
-        if (!isUser) otherTactic = viewModel.getTeamTactic(teamId)
+    val tactic = remember(teamId, isUser, userTactic, allTactics) {
+        if (isUser) userTactic else allTactics[teamId]
     }
-    val tactic = if (isUser) userTactic else otherTactic
 
     if (team == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

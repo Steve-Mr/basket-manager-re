@@ -7,9 +7,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -456,6 +460,8 @@ fun Bm15PlayerRow(
     mode: PlayerRowMode = PlayerRowMode.STATS,
     teamCode: String? = null,
     assignedSlot: LineupSlot? = null,
+    rotationSlot: LineupSlot? = null,
+    starRank: Int? = null,
     subtitleOverride: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
@@ -500,7 +506,49 @@ fun Bm15PlayerRow(
                         append(" • ${player.stateInjury}d")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (rotationSlot != null) {
+                        val isStarter = rotationSlot.isStarter
+                        val roleShort = stringResource(
+                            if (isStarter) R.string.role_starter_short else R.string.role_reserve_short
+                        )
+                        val pillBg = if (isStarter) RatingBlue.copy(alpha = 0.14f) else RatingGreen.copy(alpha = 0.14f)
+                        val pillFg = if (isStarter) RatingBlue else RatingGreen
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = pillBg
+                        ) {
+                            Text(
+                                text = "$roleShort·${rotationSlot.position.shortName}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pillFg,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (starRank != null && starRank in 1..3) {
+                        val bonusLabel = when (starRank) {
+                            1 -> "+3"
+                            2 -> "+2"
+                            else -> "+1"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = RatingOrange.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = bonusLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RatingOrange,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = sub,
                         fontSize = 11.sp,
@@ -945,5 +993,88 @@ private fun QuickSkillRow(label: String, value: Int) {
             textAlign = TextAlign.End,
             modifier = Modifier.width(30.dp)
         )
+    }
+}
+
+data class Bm15SelectionOption<out T>(
+    val value: T,
+    val label: String,
+    val subtitle: String? = null,
+    val accentHex: String? = null
+)
+
+/**
+ * Clean M3E wide selection list dialog for position filters, sort keys, and team pickers.
+ */
+@Composable
+fun <T> Bm15SelectionListDialog(
+    title: String,
+    options: List<Bm15SelectionOption<T>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Bm15WideDialog(
+        title = title,
+        onDismissRequest = onDismiss,
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.button_cancel))
+            }
+        }
+    ) {
+        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+            itemsIndexed(options) { idx, opt ->
+                val isSelected = opt.value == selectedValue
+                val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else zebraBackground(idx)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bg)
+                        .clickable { onSelect(opt.value) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!opt.accentHex.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(6.dp)
+                                    .height(22.dp)
+                                    .background(parseTeamColor(opt.accentHex, MaterialTheme.colorScheme.primary), RoundedCornerShape(2.dp))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = opt.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (!opt.subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = opt.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+            }
+        }
     }
 }

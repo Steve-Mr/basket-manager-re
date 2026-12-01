@@ -41,6 +41,8 @@ fun TeamScreen(
     val allPlayers by viewModel.allPlayers.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
     val userTactic by viewModel.userTactic.collectAsState()
+    val allTactics by viewModel.allTactics.collectAsState()
+    val draftPicks by viewModel.draftPicks.collectAsState()
     val regularStats by viewModel.playerStatsList.collectAsState()
     val playoffStats by viewModel.playerPlayoffStatsList.collectAsState()
 
@@ -49,20 +51,15 @@ fun TeamScreen(
         if (isUserTeam) userTeam else allTeams.find { it.id == teamId }
     }
 
-    var otherTeamTactic by remember(teamId) { mutableStateOf<Tactic?>(null) }
-    var teamDraftPicks by remember(teamId, allPlayers) { mutableStateOf<List<DraftPick>>(emptyList()) }
-
-    LaunchedEffect(teamId, isUserTeam) {
-        if (!isUserTeam) {
-            otherTeamTactic = viewModel.getTeamTactic(teamId)
-        }
-        teamDraftPicks = viewModel.getTeamDraftPicks(teamId)
-    }
-
     val players = remember(teamId, isUserTeam, userRoster, allPlayers) {
         if (isUserTeam) userRoster else allPlayers.filter { it.teamId == teamId }
     }
-    val tactic = if (isUserTeam) userTactic else otherTeamTactic
+    val tactic = remember(teamId, isUserTeam, userTactic, allTactics) {
+        if (isUserTeam) userTactic else allTactics[teamId]
+    }
+    val teamDraftPicks = remember(teamId, draftPicks) {
+        draftPicks.filter { it.currentTeamId == teamId }
+    }
 
     var selectedTab by remember(teamId, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
     var showDraftPicksDialog by remember { mutableStateOf(false) }
@@ -223,6 +220,13 @@ private fun TeamSquadTab(
     var longPressedPlayer by remember { mutableStateOf<Player?>(null) }
     val teamColor = parseTeamColor(team.colorHex, MaterialTheme.colorScheme.primary)
 
+    fun starRank(pid: Long): Int? = when (pid) {
+        tactic?.starOnePlayerId -> 1
+        tactic?.starTwoPlayerId -> 2
+        tactic?.starThreePlayerId -> 3
+        else -> null
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.weight(1f)) {
             if (starters.isNotEmpty()) {
@@ -232,6 +236,7 @@ private fun TeamSquadTab(
                         player = player,
                         index = idx,
                         assignedSlot = slot,
+                        starRank = starRank(player.id),
                         onClick = { onPlayerClick(player) },
                         onLongClick = if (isUserTeam) { { longPressedPlayer = player } } else null
                     )
@@ -244,6 +249,7 @@ private fun TeamSquadTab(
                         player = player,
                         index = idx,
                         assignedSlot = slot,
+                        starRank = starRank(player.id),
                         onClick = { onPlayerClick(player) },
                         onLongClick = if (isUserTeam) { { longPressedPlayer = player } } else null
                     )
@@ -255,6 +261,7 @@ private fun TeamSquadTab(
                     Bm15PlayerRow(
                         player = player,
                         index = idx,
+                        starRank = starRank(player.id),
                         onClick = { onPlayerClick(player) },
                         onLongClick = if (isUserTeam) { { longPressedPlayer = player } } else null
                     )
@@ -296,31 +303,89 @@ private fun TeamSquadTab(
     }
 
     longPressedPlayer?.let { target ->
-        AlertDialog(
+        val slotPairs = listOf(
+            LineupSlot.STARTER_PG to LineupSlot.RESERVE_PG,
+            LineupSlot.STARTER_SG to LineupSlot.RESERVE_SG,
+            LineupSlot.STARTER_SF to LineupSlot.RESERVE_SF,
+            LineupSlot.STARTER_PF to LineupSlot.RESERVE_PF,
+            LineupSlot.STARTER_C to LineupSlot.RESERVE_C
+        )
+        Bm15WideDialog(
+            title = stringResource(R.string.assign_lineup_slot_title),
+            subtitle = "${target.name} (${target.positionFirst.shortName}, ${target.overallRating})",
             onDismissRequest = { longPressedPlayer = null },
-            title = { Text(target.name, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    LineupSlot.entries.forEach { slot ->
-                        val rolePrefix = if (slot.isStarter) stringResource(R.string.team_titular) else stringResource(R.string.team_reserve)
-                        TextButton(
-                            onClick = {
-                                onAssignSlot(slot, target.id)
-                                longPressedPlayer = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("$rolePrefix • ${slot.position.shortName}")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
+            actions = {
                 TextButton(onClick = { longPressedPlayer = null }) {
                     Text(stringResource(R.string.button_cancel))
                 }
             }
-        )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                slotPairs.forEach { (starterSlot, reserveSlot) ->
+                    val curStarter = tactic?.getPlayerIdForSlot(starterSlot)?.let { playerMap[it] }
+                    val curReserve = tactic?.getPlayerIdForSlot(reserveSlot)?.let { playerMap[it] }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = starterSlot.position.shortName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onAssignSlot(starterSlot, target.id)
+                                    longPressedPlayer = null
+                                },
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.role_starter_short)}: ${curStarter?.shortName ?: stringResource(R.string.empty_slot)}",
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onAssignSlot(reserveSlot, target.id)
+                                    longPressedPlayer = null
+                                },
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.role_reserve_short)}: ${curReserve?.shortName ?: stringResource(R.string.empty_slot)}",
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -461,6 +526,13 @@ private fun TeamLineupTab(
         val otherPos = players.filter { it.positionFirst != slot.position && it.positionSecond != slot.position }
             .sortedByDescending { it.calculateValuation(slot.position) }
 
+        fun slotStarRank(pid: Long): Int? = when (pid) {
+            tactic?.starOnePlayerId -> 1
+            tactic?.starTwoPlayerId -> 2
+            tactic?.starThreePlayerId -> 3
+            else -> null
+        }
+
         Bm15WideDialog(
             title = "${if (slot.isStarter) stringResource(R.string.team_titular) else stringResource(R.string.team_reserve)} • ${slot.position.shortName}",
             onDismissRequest = { slotToPick = null },
@@ -474,28 +546,49 @@ private fun TeamLineupTab(
                 if (firstPos.isNotEmpty()) {
                     item { Bm15SectionHeader(stringResource(R.string.team_position_first), accentColor = RatingBlue) }
                     itemsIndexed(firstPos) { idx, p ->
-                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                            onAssignSlot(slot, p.id)
-                            slotToPick = null
-                        })
+                        Bm15PlayerRow(
+                            player = p,
+                            index = idx,
+                            assignedSlot = slot,
+                            rotationSlot = tactic?.findSlotForPlayer(p.id),
+                            starRank = slotStarRank(p.id),
+                            onClick = {
+                                onAssignSlot(slot, p.id)
+                                slotToPick = null
+                            }
+                        )
                     }
                 }
                 if (secondPos.isNotEmpty()) {
                     item { Bm15SectionHeader(stringResource(R.string.team_position_second), accentColor = RatingGreen) }
                     itemsIndexed(secondPos) { idx, p ->
-                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                            onAssignSlot(slot, p.id)
-                            slotToPick = null
-                        })
+                        Bm15PlayerRow(
+                            player = p,
+                            index = idx,
+                            assignedSlot = slot,
+                            rotationSlot = tactic?.findSlotForPlayer(p.id),
+                            starRank = slotStarRank(p.id),
+                            onClick = {
+                                onAssignSlot(slot, p.id)
+                                slotToPick = null
+                            }
+                        )
                     }
                 }
                 if (otherPos.isNotEmpty()) {
                     item { Bm15SectionHeader(stringResource(R.string.team_position_other)) }
                     itemsIndexed(otherPos) { idx, p ->
-                        Bm15PlayerRow(player = p, index = idx, assignedSlot = slot, onClick = {
-                            onAssignSlot(slot, p.id)
-                            slotToPick = null
-                        })
+                        Bm15PlayerRow(
+                            player = p,
+                            index = idx,
+                            assignedSlot = slot,
+                            rotationSlot = tactic?.findSlotForPlayer(p.id),
+                            starRank = slotStarRank(p.id),
+                            onClick = {
+                                onAssignSlot(slot, p.id)
+                                slotToPick = null
+                            }
+                        )
                     }
                 }
             }
@@ -681,10 +774,22 @@ private fun TeamTacticsTab(
         ) {
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 itemsIndexed(sortedRoster) { idx, p ->
-                    Bm15PlayerRow(player = p, index = idx, onClick = {
-                        onUpdateTactic(tactic.assignStar(rank, p.id))
-                        pickingStarRank = null
-                    })
+                    val sRank = when (p.id) {
+                        tactic.starOnePlayerId -> 1
+                        tactic.starTwoPlayerId -> 2
+                        tactic.starThreePlayerId -> 3
+                        else -> null
+                    }
+                    Bm15PlayerRow(
+                        player = p,
+                        index = idx,
+                        rotationSlot = tactic.findSlotForPlayer(p.id),
+                        starRank = sRank,
+                        onClick = {
+                            onUpdateTactic(tactic.assignStar(rank, p.id))
+                            pickingStarRank = null
+                        }
+                    )
                 }
             }
         }

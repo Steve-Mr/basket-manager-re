@@ -38,6 +38,7 @@ fun TradeScreen(
     val allTeams by viewModel.allTeams.collectAsState()
     val allPlayers by viewModel.allPlayers.collectAsState()
     val draftPicks by viewModel.draftPicks.collectAsState()
+    val allTactics by viewModel.allTactics.collectAsState()
     val regularStats by viewModel.playerStatsList.collectAsState()
 
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
@@ -176,32 +177,23 @@ fun TradeScreen(
 
     // Team Picker Dialog
     if (showTeamPicker) {
-        AlertDialog(
-            onDismissRequest = { showTeamPicker = false },
-            title = { Text(stringResource(R.string.trade_select_team), fontWeight = FontWeight.Bold) },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
-                    itemsIndexed(allTeams) { _, t ->
-                        TextButton(
-                            onClick = {
-                                selectedTeamId = t.id
-                                showTeamPicker = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (t.id == userTeam?.id) "${t.fullName} (*)" else t.fullName,
-                                fontWeight = if (t.id == selectedTeamId) FontWeight.ExtraBold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
+        val options = allTeams.map { t ->
+            Bm15SelectionOption(
+                value = t.id,
+                label = if (t.id == userTeam?.id) "${t.fullName} (*)" else t.fullName,
+                subtitle = "${stringResource(R.string.spinner_team_cap)}: ${formatCompactMoney(t.salaryCap)}",
+                accentHex = t.colorHex
+            )
+        }
+        Bm15SelectionListDialog(
+            title = stringResource(R.string.trade_select_team),
+            options = options,
+            selectedValue = selectedTeamId,
+            onSelect = {
+                selectedTeamId = it
+                showTeamPicker = false
             },
-            confirmButton = {
-                TextButton(onClick = { showTeamPicker = false }) {
-                    Text(stringResource(R.string.button_cancel))
-                }
-            }
+            onDismiss = { showTeamPicker = false }
         )
     }
 
@@ -232,12 +224,21 @@ fun TradeScreen(
             }
         ) {
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                val selTactic = allTactics[selectedTeamId]
                 item { Bm15SectionHeader(stringResource(R.string.trade_players)) }
                 itemsIndexed(teamPlayers.filter { it.id !in usedIds }) { idx, p ->
+                    val sRank = when (p.id) {
+                        selTactic?.starOnePlayerId -> 1
+                        selTactic?.starTwoPlayerId -> 2
+                        selTactic?.starThreePlayerId -> 3
+                        else -> null
+                    }
                     Bm15PlayerRow(
                         player = p,
                         index = idx,
                         mode = PlayerRowMode.CONTRACT,
+                        rotationSlot = selTactic?.findSlotForPlayer(p.id),
+                        starRank = sRank,
                         onClick = {
                             slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PlayerAsset(p)) }
                             pickingSlotIndex = null
@@ -325,6 +326,7 @@ fun TradeScreen(
                 teamBPlayers = currentBid.offeredPlayers,
                 teamBPicks = currentBid.offeredDraftPicks,
                 teamMap = teamMap,
+                allTactics = allTactics,
                 onInspectPlayer = { inspectedPlayer = it }
             )
         }
@@ -378,6 +380,7 @@ fun TradeScreen(
                 teamBPlayers = requestedPlayers,
                 teamBPicks = requestedPicks,
                 teamMap = teamMap,
+                allTactics = allTactics,
                 onInspectPlayer = { inspectedPlayer = it }
             )
         }
@@ -419,15 +422,25 @@ private fun TradeOfferAssetLists(
     teamBPlayers: List<Player>,
     teamBPicks: List<DraftPick>,
     teamMap: Map<Long, Team>,
+    allTactics: Map<Long, Tactic>,
     onInspectPlayer: (Player) -> Unit
 ) {
     LazyColumn(modifier = Modifier.fillMaxWidth()) {
         item { Bm15SectionHeader(teamALabel, accentColor = teamAAccent) }
         itemsIndexed(teamAPlayers) { idx, p ->
+            val tactic = p.teamId?.let { allTactics[it] }
+            val sRank = when (p.id) {
+                tactic?.starOnePlayerId -> 1
+                tactic?.starTwoPlayerId -> 2
+                tactic?.starThreePlayerId -> 3
+                else -> null
+            }
             Bm15PlayerRow(
                 player = p,
                 index = idx,
                 mode = PlayerRowMode.CONTRACT,
+                rotationSlot = tactic?.findSlotForPlayer(p.id),
+                starRank = sRank,
                 onClick = { onInspectPlayer(p) }
             )
         }
@@ -438,10 +451,19 @@ private fun TradeOfferAssetLists(
 
         item { Bm15SectionHeader(teamBLabel, accentColor = teamBAccent) }
         itemsIndexed(teamBPlayers) { idx, p ->
+            val tactic = p.teamId?.let { allTactics[it] }
+            val sRank = when (p.id) {
+                tactic?.starOnePlayerId -> 1
+                tactic?.starTwoPlayerId -> 2
+                tactic?.starThreePlayerId -> 3
+                else -> null
+            }
             Bm15PlayerRow(
                 player = p,
                 index = idx,
                 mode = PlayerRowMode.CONTRACT,
+                rotationSlot = tactic?.findSlotForPlayer(p.id),
+                starRank = sRank,
                 onClick = { onInspectPlayer(p) }
             )
         }

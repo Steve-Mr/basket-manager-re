@@ -97,33 +97,23 @@ fun FreeAgentsScreen(
     }
 
     if (showFilterDialog) {
-        val options: List<Position?> = listOf(
-            null, Position.POINT_GUARD, Position.SHOOTING_GUARD,
-            Position.SMALL_FORWARD, Position.POWER_FORWARD, Position.CENTER
+        val options = listOf(
+            Bm15SelectionOption<Position?>(null, stringResource(R.string.all_positions)),
+            Bm15SelectionOption(Position.POINT_GUARD, stringResource(R.string.position_point_guard), Position.POINT_GUARD.shortName),
+            Bm15SelectionOption(Position.SHOOTING_GUARD, stringResource(R.string.position_shooting_guard), Position.SHOOTING_GUARD.shortName),
+            Bm15SelectionOption(Position.SMALL_FORWARD, stringResource(R.string.position_small_forward), Position.SMALL_FORWARD.shortName),
+            Bm15SelectionOption(Position.POWER_FORWARD, stringResource(R.string.position_power_forward), Position.POWER_FORWARD.shortName),
+            Bm15SelectionOption(Position.CENTER, stringResource(R.string.position_center), Position.CENTER.shortName)
         )
-        AlertDialog(
-            onDismissRequest = { showFilterDialog = false },
-            title = { Text(stringResource(R.string.button_filter_by), fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    options.forEach { pos ->
-                        TextButton(
-                            onClick = {
-                                positionFilter = pos
-                                showFilterDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(pos?.shortName ?: stringResource(R.string.all_positions))
-                        }
-                    }
-                }
+        Bm15SelectionListDialog(
+            title = stringResource(R.string.select_position_dialog_title),
+            options = options,
+            selectedValue = positionFilter,
+            onSelect = {
+                positionFilter = it
+                showFilterDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = { showFilterDialog = false }) {
-                    Text(stringResource(R.string.button_cancel))
-                }
-            }
+            onDismiss = { showFilterDialog = false }
         )
     }
 

@@ -416,4 +416,22 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="empty_slot">Empty</string>
     <string name="star_slot_format">%1$s: %2$s</string>
     <string name="saved_games_empty">No saved games. Tap New game to start.</string>
+    <string name="draft_scouting_title">Season %1$s Draft Class</string>
+    <string name="draft_scouting_subtitle">Upcoming prospects (age +1 on Day 226 before Draft)</string>
+    <string name="playoff_stage_regular">Regular Season</string>
+    <string name="playoff_stage_projected">Scheduled / Projected</string>
+    <string name="playoff_if_necessary">If Necessary</string>
+    <string name="role_starter_short">S</string>
+    <string name="role_reserve_short">R</string>
+    <string name="sim_paused_injury_title">Simulation Paused</string>
+    <string name="min_mpg_filter_note">Min %1$s MPG</string>
+    <string name="boxscore_shooting_title">Team Shooting &amp; Totals</string>
+    <string name="boxscore_fg">FG</string>
+    <string name="boxscore_3p">3P</string>
+    <string name="boxscore_ft">FT</string>
+    <string name="boxscore_to">TO</string>
+    <string name="boxscore_pf">PF</string>
+    <string name="select_position_dialog_title">Select Position</string>
+    <string name="assign_lineup_slot_title">Assign Lineup Slot</string>
+    <string name="tap_player_details_hint">Tap any player for skills &amp; stats</string>
 </resources>

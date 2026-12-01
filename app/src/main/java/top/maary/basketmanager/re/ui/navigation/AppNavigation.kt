@@ -124,6 +124,7 @@ fun HomeShell(
     val newsList by viewModel.news.collectAsState()
     val playoffSeries by viewModel.playoffSeries.collectAsState()
     val draftPicks by viewModel.draftPicks.collectAsState()
+    val draftProspects by viewModel.draftProspects.collectAsState()
     val userSchedule by viewModel.userTeamSchedule.collectAsState()
     val isSimulating by viewModel.isSimulating.collectAsState()
     val simulationProgressText by viewModel.simulationProgressText.collectAsState()
@@ -164,6 +165,7 @@ fun HomeShell(
     var showDraftWarningDialog by remember { mutableStateOf(false) }
     var showFreeAgencyConfirmDialog by remember { mutableStateOf(false) }
     var errorDialogMessage by remember { mutableStateOf<String?>(null) }
+    var simPausedMessage by remember { mutableStateOf<String?>(null) }
     var injuredAlertPlayers by remember { mutableStateOf<List<Player>>(emptyList()) }
 
     val errFreeAgencyMsg = stringResource(R.string.error_free_agency)
@@ -200,9 +202,8 @@ fun HomeShell(
             val round = if (currentMatchday == 231) 1 else 2
             val hasPendingPick = draftPicks.any { it.round == round && it.currentTeamId == userTeamId && it.position != null }
             // Only warn if draft prospects remain and user still holds an unpicked pick
-            if (hasPendingPick && viewModel.draftProspects.value.isNotEmpty()) {
-                // Check if user's pick is still upcoming by checking if pick number > already picked count
-                val totalPicked = 90 - viewModel.draftProspects.value.size
+            if (hasPendingPick && draftProspects.isNotEmpty()) {
+                val totalPicked = 90 - draftProspects.size
                 val roundOffset = if (round == 1) 0 else 30
                 val hasUnpickedUserPick = draftPicks.any {
                     it.round == round &&
@@ -225,13 +226,14 @@ fun HomeShell(
                 return
             }
         }
-        if (currentMatchday < 226 && !(game?.autoLineupEnabled ?: true) && !viewModel.validateUserLineup()) {
+        if (currentMatchday < 226 && !viewModel.validateUserLineup()) {
             showInvalidLineupDialog = true
             return
         }
         viewModel.advanceDay(
             autoAdjustIfInjured = false,
-            onHaltOnInjury = { injured -> injuredAlertPlayers = injured }
+            onHaltOnInjury = { injured -> injuredAlertPlayers = injured },
+            onFinished = { navigateTopLevel(HomeRoute.News) }
         )
     }
 
@@ -375,15 +377,17 @@ fun HomeShell(
                             onClick = { navigateTopLevel(HomeRoute.Renewals) }
                         )
                     }
-                    if (currentMatchday in 231..232) {
-                        DrawerMenuItem(
-                            iconRes = R.drawable.drawer_draft,
-                            label = stringResource(R.string.home_drawer_market_draft),
-                            badge = if (currentMatchday == 231) "1" else "2",
-                            selected = currentRoute is HomeRoute.Draft,
-                            onClick = { navigateTopLevel(HomeRoute.Draft) }
-                        )
-                    }
+                    DrawerMenuItem(
+                        iconRes = R.drawable.drawer_draft,
+                        label = stringResource(R.string.home_drawer_market_draft),
+                        badge = when (currentMatchday) {
+                            231 -> "1"
+                            232 -> "2"
+                            else -> null
+                        },
+                        selected = currentRoute is HomeRoute.Draft,
+                        onClick = { navigateTopLevel(HomeRoute.Draft) }
+                    )
                     DrawerMenuItem(
                         iconRes = R.drawable.drawer_trade,
                         label = stringResource(R.string.home_drawer_market_trades),
@@ -621,7 +625,12 @@ fun HomeShell(
             confirmButton = {
                 Button(onClick = {
                     pendingMultiDayTarget = null
-                    viewModel.autoSimulateToMatchday(targetDay, autoLineup = true)
+                    viewModel.autoSimulateToMatchday(
+                        targetDay = targetDay,
+                        autoLineup = true,
+                        onPaused = { msg -> simPausedMessage = msg },
+                        onFinished = { navigateTopLevel(HomeRoute.News) }
+                    )
                 }) {
                     Text(stringResource(R.string.button_play_auto))
                 }
@@ -633,10 +642,37 @@ fun HomeShell(
                     }
                     FilledTonalButton(onClick = {
                         pendingMultiDayTarget = null
-                        viewModel.autoSimulateToMatchday(targetDay, autoLineup = false)
+                        viewModel.autoSimulateToMatchday(
+                            targetDay = targetDay,
+                            autoLineup = false,
+                            onPaused = { msg -> simPausedMessage = msg },
+                            onFinished = { navigateTopLevel(HomeRoute.News) }
+                        )
                     }) {
                         Text(stringResource(R.string.button_play_manual))
                     }
+                }
+            }
+        )
+    }
+
+    // Simulation Paused (Manual Lineup / Injury Halt) Dialog
+    simPausedMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { simPausedMessage = null },
+            title = { Text(stringResource(R.string.sim_paused_injury_title), fontWeight = FontWeight.Bold) },
+            text = { Text(msg.removePrefix("PAUSED_LINEUP:").removePrefix("PAUSED:").trim()) },
+            confirmButton = {
+                Button(onClick = {
+                    simPausedMessage = null
+                    navigateTopLevel(HomeRoute.Team(userTeamId, initialTab = 1))
+                }) {
+                    Text(stringResource(R.string.team_tab_lineup))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { simPausedMessage = null }) {
+                    Text(stringResource(R.string.button_close))
                 }
             }
         )
@@ -651,7 +687,10 @@ fun HomeShell(
             confirmButton = {
                 Button(onClick = {
                     showInvalidLineupDialog = false
-                    viewModel.advanceDay(autoAdjustIfInjured = true)
+                    viewModel.advanceDay(
+                        autoAdjustIfInjured = true,
+                        onFinished = { navigateTopLevel(HomeRoute.News) }
+                    )
                 }) {
                     Text(stringResource(R.string.team_squad_auto))
                 }
@@ -682,7 +721,10 @@ fun HomeShell(
             confirmButton = {
                 Button(onClick = {
                     injuredAlertPlayers = emptyList()
-                    viewModel.advanceDay(autoAdjustIfInjured = true)
+                    viewModel.advanceDay(
+                        autoAdjustIfInjured = true,
+                        onFinished = { navigateTopLevel(HomeRoute.News) }
+                    )
                 }) {
                     Text(stringResource(R.string.team_squad_auto))
                 }

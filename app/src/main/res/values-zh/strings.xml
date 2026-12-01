@@ -413,4 +413,22 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="empty_slot">空缺</string>
     <string name="star_slot_format">%1$s: %2$s</string>
     <string name="saved_games_empty">暫無存檔，點擊「新遊戲」開始。</string>
+    <string name="draft_scouting_title">第 %1$s 賽季選秀新秀名單</string>
+    <string name="draft_scouting_subtitle">預覽本季末參選新秀（第226日將自動長一歲）</string>
+    <string name="playoff_stage_regular">常規賽</string>
+    <string name="playoff_stage_projected">預計對陣</string>
+    <string name="playoff_if_necessary">如有需要</string>
+    <string name="role_starter_short">首</string>
+    <string name="role_reserve_short">替</string>
+    <string name="sim_paused_injury_title">模擬已暫停</string>
+    <string name="min_mpg_filter_note">≥%1$s 分鐘</string>
+    <string name="boxscore_shooting_title">球隊投籃與總計對比</string>
+    <string name="boxscore_fg">投籃</string>
+    <string name="boxscore_3p">三分</string>
+    <string name="boxscore_ft">罰球</string>
+    <string name="boxscore_to">失誤</string>
+    <string name="boxscore_pf">犯規</string>
+    <string name="select_position_dialog_title">選擇位置</string>
+    <string name="assign_lineup_slot_title">指派陣容位置</string>
+    <string name="tap_player_details_hint">點擊球員可查看能力與統計</string>
 </resources>

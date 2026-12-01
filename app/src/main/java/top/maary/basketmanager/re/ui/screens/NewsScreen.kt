@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.model.NewsItem
 import top.maary.basketmanager.re.domain.model.NewsType
 import top.maary.basketmanager.re.ui.components.newsIconDrawable
 import top.maary.basketmanager.re.ui.components.zebraBackground
@@ -29,11 +31,23 @@ fun NewsScreen(
 ) {
     val game by viewModel.game.collectAsState()
     val newsList by viewModel.news.collectAsState()
+    val allMatches by viewModel.allMatches.collectAsState()
+    val newsScrollVersion by viewModel.newsScrollVersion.collectAsState()
+
     val currentMatchday = game?.currentMatchday ?: 1
     val currentSeason = game?.currentSeason ?: 1
+    val userTeamId = game?.userTeamId ?: -1L
 
     val sortedNews = remember(newsList) {
-        newsList.sortedWith(compareByDescending<top.maary.basketmanager.re.domain.model.NewsItem> { it.matchday }.thenByDescending { it.id })
+        newsList.sortedWith(compareByDescending<NewsItem> { it.matchday }.thenByDescending { it.id })
+    }
+    val listState = rememberLazyListState()
+
+    // Scroll to newest item whenever NewsScreen is opened or simulation advances
+    LaunchedEffect(newsScrollVersion, sortedNews.firstOrNull()?.id) {
+        if (sortedNews.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -114,22 +128,53 @@ fun NewsScreen(
                 )
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+            ) {
                 itemsIndexed(sortedNews, key = { _, n -> n.id }) { index, news ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(zebraBackground(index))
                             .clickable {
-                                when {
-                                    news.playerId != null -> onNavigate(HomeRoute.Player(news.playerId))
-                                    news.type in listOf(
-                                        NewsType.WON,
-                                        NewsType.LOST,
-                                        NewsType.PLAYOFFS,
-                                        NewsType.WORLD_FINAL
-                                    ) -> onNavigate(HomeRoute.Calendar(initialMatchday = news.matchday))
-                                    news.team1Id != null -> onNavigate(HomeRoute.Team(news.team1Id))
+                                val isMatchNews = news.type in listOf(
+                                    NewsType.WON,
+                                    NewsType.LOST,
+                                    NewsType.PLAYOFFS,
+                                    NewsType.WORLD_FINAL
+                                )
+                                if (isMatchNews) {
+                                    // Match news opens that match's BoxScore directly (not MVP player)
+                                    val dayMatches = allMatches.filter { it.matchday == news.matchday && it.isPlayed }
+                                    val matched = when {
+                                        news.team1Id != null && news.team2Id != null -> dayMatches.find {
+                                            (it.teamLocalId == news.team1Id && it.teamVisitorId == news.team2Id) ||
+                                                (it.teamLocalId == news.team2Id && it.teamVisitorId == news.team1Id)
+                                        }
+                                        news.team1Id != null -> dayMatches.find {
+                                            it.teamLocalId == news.team1Id || it.teamVisitorId == news.team1Id
+                                        }
+                                        else -> dayMatches.find {
+                                            it.teamLocalId == userTeamId || it.teamVisitorId == userTeamId
+                                        }
+                                    }
+                                    if (matched != null) {
+                                        onNavigate(
+                                            HomeRoute.Calendar(
+                                                initialMatchday = news.matchday,
+                                                initialMatchId = matched.id
+                                            )
+                                        )
+                                    } else if (news.type == NewsType.PLAYOFFS) {
+                                        onNavigate(HomeRoute.Playoffs)
+                                    } else {
+                                        onNavigate(HomeRoute.Calendar(initialMatchday = news.matchday))
+                                    }
+                                } else if (news.playerId != null) {
+                                    onNavigate(HomeRoute.Player(news.playerId))
+                                } else if (news.team1Id != null) {
+                                    onNavigate(HomeRoute.Team(news.team1Id))
                                 }
                             }
                     ) {

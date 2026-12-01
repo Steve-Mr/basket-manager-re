@@ -32,13 +32,27 @@ fun DraftScreen(
     val draftPicks by viewModel.draftPicks.collectAsState()
     val prospects by viewModel.draftProspects.collectAsState()
 
-    val currentDay = game?.currentMatchday ?: 231
+    val currentSeason = game?.currentSeason ?: 1
+    val currentDay = game?.currentMatchday ?: 1
+    val isLiveDraft = currentDay in 231..232
     val round = if (currentDay <= 231) 1 else 2
     val userTeamId = userTeam?.id ?: -1L
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
 
-    LaunchedEffect(currentDay) {
-        viewModel.ensureDraftReady()
+    LaunchedEffect(game?.id, currentDay) {
+        if (isLiveDraft) {
+            viewModel.ensureDraftReady()
+        } else if (currentDay < 231) {
+            viewModel.ensureSeasonProspects()
+        }
+    }
+
+    var positionFilter by remember { mutableStateOf<Position?>(null) }
+    var showFilterDialog by remember { mutableStateOf(false) }
+
+    val filteredProspects = remember(prospects, positionFilter) {
+        if (positionFilter == null) prospects
+        else prospects.filter { it.positionFirst == positionFilter || it.positionSecond == positionFilter }
     }
 
     val totalPicked = (90 - prospects.size).coerceAtLeast(0)
@@ -46,16 +60,17 @@ fun DraftScreen(
         draftPicks.filter { it.round == round }.sortedBy { it.position ?: 99 }
     }
     val roundOffset = if (round == 1) 0 else 30
-    val currentPick = remember(roundPicks, totalPicked, roundOffset) {
-        roundPicks.firstOrNull { (it.position ?: 99) + roundOffset > totalPicked }
+    val currentPick = remember(roundPicks, totalPicked, roundOffset, isLiveDraft) {
+        if (!isLiveDraft) null
+        else roundPicks.firstOrNull { (it.position ?: 99) + roundOffset > totalPicked }
     }
-    val isUserTurn = currentPick != null && currentPick.currentTeamId == userTeamId
+    val isUserTurn = isLiveDraft && currentPick != null && currentPick.currentTeamId == userTeamId
 
     var prospectToConfirm by remember { mutableStateOf<Player?>(null) }
     var noMorePicksAlert by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Pick Status Bar
+        // Top Header: Live Draft Bar (Days 231..232) OR Scouting Board Header (Regular/Playoffs)
         Surface(
             color = if (isUserTurn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth()
@@ -68,7 +83,18 @@ fun DraftScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    if (currentPick != null) {
+                    if (!isLiveDraft) {
+                        Text(
+                            text = stringResource(R.string.draft_scouting_title, currentSeason),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.draft_scouting_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (currentPick != null) {
                         val pickTeamCode = teamMap[currentPick.currentTeamId]?.name ?: "?"
                         Text(
                             text = stringResource(
@@ -98,32 +124,45 @@ fun DraftScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (currentPick != null && !isUserTurn) {
-                        FilledTonalButton(
-                            onClick = { viewModel.simulateDraftUntilUser {} },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(stringResource(R.string.sim_to_my_pick), fontSize = 11.sp)
+                    if (isLiveDraft) {
+                        if (currentPick != null && !isUserTurn) {
+                            FilledTonalButton(
+                                onClick = { viewModel.simulateDraftUntilUser {} },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(stringResource(R.string.sim_to_my_pick), fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.executeCpuDraftPick(currentPick.id) {} },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(stringResource(R.string.auto_pick_round), fontSize = 11.sp)
+                            }
+                        } else if (currentPick == null) {
+                            Button(
+                                onClick = onAdvanceRound,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(stringResource(R.string.button_continue), fontSize = 12.sp)
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { viewModel.executeCpuDraftPick(currentPick.id) {} },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(stringResource(R.string.auto_pick_round), fontSize = 11.sp)
-                        }
-                    } else if (currentPick == null) {
-                        Button(
-                            onClick = onAdvanceRound,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(stringResource(R.string.button_continue), fontSize = 12.sp)
-                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { showFilterDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text(
+                            text = positionFilter?.shortName ?: stringResource(R.string.button_filter),
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
@@ -132,12 +171,12 @@ fun DraftScreen(
 
         // Prospects List (faithful to spinner_draft.xml)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(prospects) { idx, prospect ->
+            itemsIndexed(filteredProspects) { idx, prospect ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(zebraBackground(idx))
-                        .clickable {
+                        .clickable(enabled = isLiveDraft) {
                             if (currentPick == null) {
                                 noMorePicksAlert = true
                             } else if (isUserTurn) {
@@ -153,7 +192,7 @@ fun DraftScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = prospect.name,
+                                text = "${idx + 1}. ${prospect.name}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -195,6 +234,27 @@ fun DraftScreen(
                 }
             }
         }
+    }
+
+    if (showFilterDialog) {
+        val options = listOf(
+            Bm15SelectionOption<Position?>(null, stringResource(R.string.all_positions)),
+            Bm15SelectionOption(Position.POINT_GUARD, stringResource(R.string.position_point_guard), Position.POINT_GUARD.shortName),
+            Bm15SelectionOption(Position.SHOOTING_GUARD, stringResource(R.string.position_shooting_guard), Position.SHOOTING_GUARD.shortName),
+            Bm15SelectionOption(Position.SMALL_FORWARD, stringResource(R.string.position_small_forward), Position.SMALL_FORWARD.shortName),
+            Bm15SelectionOption(Position.POWER_FORWARD, stringResource(R.string.position_power_forward), Position.POWER_FORWARD.shortName),
+            Bm15SelectionOption(Position.CENTER, stringResource(R.string.position_center), Position.CENTER.shortName)
+        )
+        Bm15SelectionListDialog(
+            title = stringResource(R.string.select_position_dialog_title),
+            options = options,
+            selectedValue = positionFilter,
+            onSelect = {
+                positionFilter = it
+                showFilterDialog = false
+            },
+            onDismiss = { showFilterDialog = false }
+        )
     }
 
     prospectToConfirm?.let { prospect ->
