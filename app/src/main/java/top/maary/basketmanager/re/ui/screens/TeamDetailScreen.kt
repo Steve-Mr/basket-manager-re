@@ -44,7 +44,7 @@ fun TeamDetailScreen(
     var roster by remember { mutableStateOf<List<Player>>(emptyList()) }
     var schedule by remember { mutableStateOf<List<Match>>(emptyList()) }
     var tactic by remember { mutableStateOf<Tactic?>(null) }
-    var selectedTab by remember { mutableStateOf(0) } // 0: Roster, 1: Lineup, 2: Schedule
+    var selectedTab by remember { mutableStateOf(0) } // 0: Roster, 1: Starting 5, 2: Stats, 3: Schedule
 
     var selectedPlayerForDetail by remember { mutableStateOf<Player?>(null) }
     var selectedMatchForBoxScore by remember { mutableStateOf<Match?>(null) }
