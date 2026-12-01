@@ -401,6 +401,10 @@ fun DashboardScaffold(
                                     primaryTab = PrimaryTab.SQUAD
                                     squadSubTab = 0
                                 },
+                                onNavigateToLineup = {
+                                    primaryTab = PrimaryTab.SQUAD
+                                    squadSubTab = 1
+                                },
                                 onNavigateToStandings = {
                                     primaryTab = PrimaryTab.LEAGUE
                                     leagueSubTab = 0

@@ -125,6 +125,9 @@ class GameDashboardViewModel(
     private val _draftProspects = MutableStateFlow<List<Player>>(emptyList())
     val draftProspects: StateFlow<List<Player>> = _draftProspects.asStateFlow()
 
+    private val _challenges = MutableStateFlow<List<ChallengeAchievement>>(emptyList())
+    val challenges: StateFlow<List<ChallengeAchievement>> = _challenges.asStateFlow()
+
     private val _isSimulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = _isSimulating.asStateFlow()
 
@@ -145,6 +148,9 @@ class GameDashboardViewModel(
     }
 
     suspend fun refreshGameData(g: GameSession) {
+        val teams = repository.getTeams(g.id)
+        _allTeams.value = teams
+        _userTeam.value = teams.find { it.id == g.userTeamId }
         _userRoster.value = repository.getTeamPlayers(g.userTeamId)
         _userTactic.value = repository.getTactic(g.userTeamId)
         _standings.value = repository.getStandings(g.id)
@@ -155,6 +161,7 @@ class GameDashboardViewModel(
         _draftPicks.value = repository.getDraftPicks(g.id)
         _draftProspects.value = repository.getDraftProspects(g.id)
         _playoffSeries.value = repository.getPlayoffSeries(g.id)
+        _challenges.value = repository.getChallenges()
 
         val players = repository.getPlayers(g.id)
         _allPlayers.value = players
@@ -398,9 +405,8 @@ class GameDashboardViewModel(
     fun finalizeContractPhaseAndProceedToDraft(onComplete: () -> Unit) {
         viewModelScope.launch {
             val g = _game.value ?: return@launch
-            repository.releaseUnrenewedPlayers(g.id)
-            repository.ensureDraftInitialized(g.id)
             val updated = repository.autoSimulateTo(g.id, 230) { _, _ -> }
+            _game.value = updated
             refreshGameData(updated)
             onComplete()
         }

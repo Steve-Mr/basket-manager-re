@@ -13,7 +13,8 @@ data class Team(
     companion object {
         fun getDefaultSalaryCap(name: String): Int {
             return when (name) {
-                "BOS", "CHI", "MIA", "DAL", "HOU", "SAN", "LAC", "LAL", "NYK", "BRO" -> 80_000_000
+                "BRO", "NYK", "SAN", "LAC", "LAL" -> 85_000_000
+                "BOS", "CHI", "MIA", "DAL", "HOU" -> 80_000_000
                 "TOR", "IND", "OKC", "GSW" -> 75_000_000
                 "CLE", "ORL", "WAS", "NOR", "POR", "SAC" -> 70_000_000
                 "ATL", "CHA", "DEN" -> 65_000_000

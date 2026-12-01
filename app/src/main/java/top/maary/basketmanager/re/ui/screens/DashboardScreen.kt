@@ -46,6 +46,7 @@ private data class NewsM3Theme(
 fun DashboardScreen(
     viewModel: GameDashboardViewModel,
     onNavigateToRoster: () -> Unit,
+    onNavigateToLineup: () -> Unit = {},
     onNavigateToStandings: () -> Unit,
     onNavigateToTeamDetail: (Long) -> Unit,
     onNavigateToOffseason: () -> Unit = {}
@@ -117,10 +118,11 @@ fun DashboardScreen(
                             Text(
                                 text = when (game?.currentMatchday ?: 226) {
                                     226 -> "Phase 1: Veteran Retirements"
-                                    in 227..229 -> "Phase 2: Contract Negotiations"
-                                    230 -> "Phase 3: Rookie Draft Day"
-                                    in 231..233 -> "Phase 4: Free Agency Market"
-                                    else -> "Phase 5: Ready for Next Season"
+                                    in 227..229 -> "Phase 2: Contract Renewals"
+                                    230 -> "Phase 3: Trade Day"
+                                    in 231..232 -> "Phase 4: Rookie Draft"
+                                    233 -> "Phase 5: Free Agency"
+                                    else -> "Phase 6: Season Kickoff"
                                 },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
@@ -734,15 +736,17 @@ fun DashboardScreen(
         }
     }
 
-    // Fast Forward Dialog (Simulate 1 Week / 1 Month / Day 166 / Custom)
+    // Fast Forward Dialog (Regular Season & Playoffs)
     if (showAutoSimDialog) {
         val currentDay = game?.currentMatchday ?: 1
+        val isPlayoffsSim = currentDay in 167..225
+        val capDay = if (isPlayoffsSim) 226 else 166
         AlertDialog(
             onDismissRequest = { showAutoSimDialog = false },
             title = { Text("Fast Forward Simulation") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Current Matchday: $currentDay / 166")
+                    Text("Current Matchday: $currentDay / ${if (isPlayoffsSim) 225 else 166}")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -750,7 +754,7 @@ fun DashboardScreen(
                         Button(
                             onClick = {
                                 showAutoSimDialog = false
-                                viewModel.autoSimulateToMatchday((currentDay + 7).coerceAtMost(166))
+                                viewModel.autoSimulateToMatchday((currentDay + 7).coerceAtMost(capDay))
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp)
@@ -761,24 +765,28 @@ fun DashboardScreen(
                         Button(
                             onClick = {
                                 showAutoSimDialog = false
-                                viewModel.autoSimulateToMatchday((currentDay + 30).coerceAtMost(166))
+                                val step = if (isPlayoffsSim) 14 else 30
+                                viewModel.autoSimulateToMatchday((currentDay + step).coerceAtMost(capDay))
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("+1 Month (30d)")
+                            Text(if (isPlayoffsSim) "+2 Weeks (14d)" else "+1 Month (30d)")
                         }
                     }
 
                     Button(
                         onClick = {
                             showAutoSimDialog = false
-                            viewModel.autoSimulateToMatchday(166)
+                            viewModel.autoSimulateToMatchday(capDay)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Simulate to End of Regular Season (Day 166)")
+                        Text(
+                            if (isPlayoffsSim) "Simulate to Offseason (Day 226)"
+                            else "Simulate to End of Regular Season (Day 166)"
+                        )
                     }
 
                     HorizontalDivider()
@@ -828,6 +836,53 @@ fun DashboardScreen(
             playoffStats = viewModel.getPlayerPlayoffStats(player.id),
             onSwapPosition = if (player.teamId == userTeam?.id) { { viewModel.swapPlayerPositions(it) } } else null,
             onDismiss = { selectedPlayerForDetail = null }
+        )
+    }
+
+    injuredStartersAlert?.let { injuredList ->
+        AlertDialog(
+            onDismissRequest = { injuredStartersAlert = null },
+            title = { Text("Injured Starters") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Manual lineup mode is active, and the following starting player(s) are currently injured:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    injuredList.forEach { p ->
+                        Text(
+                            text = "• ${p.name} (${p.positionFirst.shortName}) — ${p.stateInjury}d out",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            injuredStartersAlert = null
+                            onNavigateToLineup()
+                        },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Edit Lineup Manually")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        injuredStartersAlert = null
+                        viewModel.advanceDay(autoAdjustIfInjured = true)
+                    }
+                ) {
+                    Text("Auto-Adjust & Play")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { injuredStartersAlert = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

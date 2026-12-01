@@ -67,6 +67,7 @@ interface GameRepository {
     suspend fun autoSimulateTo(gameId: Long, targetMatchday: Int, onProgress: (Int, String) -> Unit): GameSession
 
     suspend fun getTeamDraftPicks(teamId: Long): List<DraftPick>
+    suspend fun getChallenges(): List<ChallengeAchievement>
     suspend fun findShopTradeOffers(userTeamId: Long, offeredPlayerIds: List<Long>, offeredDraftPickIds: List<Long>): List<CpuTradeBid>
     suspend fun askTargetTradeDemand(userTeamId: Long, targetTeamId: Long, requestedPlayerIds: List<Long>, requestedDraftPickIds: List<Long>): CpuTargetInquiryResult
 }

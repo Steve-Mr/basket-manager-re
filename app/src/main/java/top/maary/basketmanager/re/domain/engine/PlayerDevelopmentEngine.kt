@@ -154,13 +154,20 @@ object PlayerDevelopmentEngine {
     fun handleSeasonRetirements(players: List<Player>): Pair<List<Player>, List<Player>> {
         val active = mutableListOf<Player>()
         val retired = mutableListOf<Player>()
+        val totalPlayers = players.size
+        val overloadProb = when {
+            totalPlayers >= 750 -> 80
+            totalPlayers >= 700 -> 65
+            totalPlayers > 650 -> 50
+            else -> 0
+        }
 
         for (player in players) {
             val age = player.age + 1
             val contract = (player.yearsContract - 1).coerceAtLeast(0)
             val ovr = player.overallRating
 
-            val shouldRetire = when {
+            val veteranRetire = when {
                 ovr < 55 -> true // Unplayable in the league
                 age < 33 -> false
                 age in 33..36 -> {
@@ -185,6 +192,17 @@ object PlayerDevelopmentEngine {
                     }
                 }
             }
+
+            // League-size overload cleanup (matches BM15 extraProbabilityForFreeAgents when pool > 650)
+            val overloadRetire = !veteranRetire &&
+                overloadProb > 0 &&
+                player.teamId == null &&
+                contract == 0 &&
+                age > 25 &&
+                ovr < 68 &&
+                Random.nextInt(100) < overloadProb
+
+            val shouldRetire = veteranRetire || overloadRetire
 
             if (shouldRetire) {
                 retired.add(player.copy(age = age, yearsContract = 0))

@@ -27,7 +27,9 @@ fun ChallengesScreen(
     viewModel: GameDashboardViewModel
 ) {
     val allTeams by viewModel.allTeams.collectAsState()
-    val game by viewModel.game.collectAsState()
+    val challenges by viewModel.challenges.collectAsState()
+    val challengeMap = remember(challenges) { challenges.associateBy { it.teamName } }
+    val completedCount = remember(challenges) { challenges.count { it.completed } }
 
     Column(
         modifier = Modifier
@@ -68,7 +70,7 @@ fun ChallengesScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "0 / 30",
+                        text = "$completedCount / 30",
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -90,11 +92,16 @@ fun ChallengesScreen(
                 } catch (_: Exception) {
                     MaterialTheme.colorScheme.primary
                 }
+                val achievement = challengeMap[team.name]
+                val isCompleted = achievement?.completed == true
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isCompleted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
                 ) {
                     Column(
                         modifier = Modifier
@@ -129,13 +136,14 @@ fun ChallengesScreen(
 
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surface
+                            color = if (isCompleted) Color(0xFFFFB300).copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.surface
                         ) {
                             Text(
-                                text = "LOCKED",
+                                text = if (isCompleted) "Season ${achievement?.completedSeason ?: 1}" else "LOCKED",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isCompleted) Color(0xFFB27B00) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

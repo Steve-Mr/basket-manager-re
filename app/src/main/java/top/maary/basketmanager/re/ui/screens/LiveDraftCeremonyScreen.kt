@@ -87,20 +87,20 @@ fun LiveDraftCeremonyScreen(
                     years = pl.yearsContract
                 )
             }
-            if (history.isNotEmpty()) {
-                draftLog = history
-            }
+            draftLog = history
         }
     }
 
-    LaunchedEffect(game?.id) {
+    LaunchedEffect(game?.id, game?.currentSeason, game?.currentMatchday) {
         viewModel.ensureDraftReady {
             refreshProspects()
             loadDraftHistory()
         }
     }
 
-    val currentPick = draftPicks.firstOrNull()
+    val currentDay = game?.currentMatchday ?: 231
+    val activeRound = if (currentDay <= 231) 1 else 2
+    val currentPick = draftPicks.firstOrNull { it.round == activeRound } ?: draftPicks.firstOrNull()
     val isUserOnTheClock = currentPick != null && currentPick.currentTeamId == userTeam?.id
 
     val filteredProspects = remember(availableProspects, positionFilter) {
@@ -216,7 +216,7 @@ fun LiveDraftCeremonyScreen(
                                     if (isSimulatingDraft) {
                                         CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
                                     } else {
-                                        Text("Sim to My Pick ⚡", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text("Sim to My Pick", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
 
