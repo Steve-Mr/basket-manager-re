@@ -1,25 +1,22 @@
 package top.maary.basketmanager.re.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import top.maary.basketmanager.re.domain.model.Team
+import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.ui.components.parseTeamColor
+import top.maary.basketmanager.re.ui.components.zebraBackground
 import top.maary.basketmanager.re.ui.viewmodel.GameDashboardViewModel
 
 @Composable
@@ -28,126 +25,85 @@ fun ChallengesScreen(
 ) {
     val allTeams by viewModel.allTeams.collectAsState()
     val challenges by viewModel.challenges.collectAsState()
+
     val challengeMap = remember(challenges) { challenges.associateBy { it.teamName } }
     val completedCount = remember(challenges) { challenges.count { it.completed } }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Championship Challenges",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Win a World Championship with all 30 franchises",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
+            Text(
+                text = stringResource(R.string.home_drawer_other_challenges),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.primaryContainer
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Default.EmojiEvents,
-                        contentDescription = null,
-                        tint = Color(0xFFFFB300),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "$completedCount / 30",
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.challenges_progress, completedCount),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
         }
+        HorizontalDivider()
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 100.dp),
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(allTeams) { team ->
-                val teamColor = try {
-                    Color(android.graphics.Color.parseColor(team.colorHex))
-                } catch (_: Exception) {
-                    MaterialTheme.colorScheme.primary
-                }
-                val achievement = challengeMap[team.name]
-                val isCompleted = achievement?.completed == true
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isCompleted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(allTeams) { idx, team ->
+                val ch = challengeMap[team.name]
+                val isCompleted = ch?.completed == true
+                val teamColor = parseTeamColor(team.colorHex, MaterialTheme.colorScheme.primary)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(zebraBackground(idx))
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(teamColor),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = team.name,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                fontSize = 14.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = team.division.displayName,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                .width(6.dp)
+                                .height(30.dp)
+                                .background(teamColor, RoundedCornerShape(2.dp))
                         )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isCompleted) Color(0xFFFFB300).copy(alpha = 0.22f)
-                            else MaterialTheme.colorScheme.surface
-                        ) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Image(
+                            painter = painterResource(if (isCompleted) R.drawable.star6 else R.drawable.star1),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isCompleted) "Season ${achievement?.completedSeason ?: 1}" else "LOCKED",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isCompleted) Color(0xFFB27B00) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                text = team.fullName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCompleted) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = if (isCompleted && ch?.completedSeason != null) {
+                                    stringResource(R.string.challenges_adquireds, ch.completedSeason)
+                                } else {
+                                    stringResource(R.string.locked_challenge)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 }
             }
         }

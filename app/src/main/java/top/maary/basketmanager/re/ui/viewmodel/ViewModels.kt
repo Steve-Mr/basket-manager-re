@@ -511,16 +511,19 @@ class GameDashboardViewModel(
         requestedPlayerIds: List<Long>,
         requestedPickIds: List<Long>
     ): CpuTargetInquiryResult {
-        val userTeamId = _userTeam.value?.id ?: return CpuTargetInquiryResult(
-            success = false,
+        val userTeam = _userTeam.value ?: return CpuTargetInquiryResult(
+            isPossible = false,
+            targetTeam = Team(name = "?", conference = Conference.EAST, division = Division.E1_ATLANTIC, salaryCap = 70_000_000),
+            demandedPlayers = emptyList(),
+            demandedDraftPicks = emptyList(),
             message = "No user team loaded"
         )
-        return repository.askTargetTradeDemand(userTeamId, targetTeamId, requestedPlayerIds, requestedPickIds)
+        return repository.askTargetTradeDemand(userTeam.id, targetTeamId, requestedPlayerIds, requestedPickIds)
     }
 
     suspend fun executeTradeProposal(proposal: TradeProposal): TradeEvaluationResult {
         val result = repository.executeTrade(proposal)
-        if (result.accepted) {
+        if (result.isAccepted) {
             _game.value?.let { refreshGameData(it) }
         }
         return result
