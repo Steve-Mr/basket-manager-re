@@ -202,7 +202,7 @@ class SimulationEngineTest {
         val avgPg3pt = pgProspects.map { it.skillShotExterior }.average()
         val avgPgPass = pgProspects.map { it.skillPass }.average()
 
-        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 45), actual: $avgPgMid", avgPgMid >= 45.0)
+        assertTrue("PG mid-range (Shot Interior) should be balanced (avg >= 55), actual: $avgPgMid", avgPgMid >= 55.0)
         assertTrue("PG 3PT (Shot Exterior) should be strong (avg >= 60), actual: $avgPg3pt", avgPg3pt >= 60.0)
         assertTrue("PG Passing should be elite (avg >= 65), actual: $avgPgPass", avgPgPass >= 65.0)
 
@@ -214,7 +214,13 @@ class SimulationEngineTest {
         val avgCBlk = cProspects.map { it.skillBlock }.average()
         assertTrue("Center paint scoring should be high (avg >= 65), actual: $avgCMid", avgCMid >= 65.0)
         assertTrue("Center rebounding should be high (avg >= 65), actual: $avgCReb", avgCReb >= 65.0)
-        assertTrue("Center blocking should be strong (avg >= 60), actual: $avgCBlk", avgCBlk >= 60.0)
+        assertTrue("Center blocking should be strong (avg >= 62), actual: $avgCBlk", avgCBlk >= 62.0)
+
+        // Verify modern archetype diversity (stretch & playmaking bigs exist) while Player.getBaseOfPosition stays BM15-authentic
+        assertTrue("Stretch centers (EXT >= 65) should appear in draft class", cProspects.any { it.skillShotExterior >= 65 })
+        assertTrue("Playmaking centers (PAS >= 62) should appear in draft class", cProspects.any { it.skillPass >= 62 })
+        assertEquals(15, Player.getBaseOfPosition(Position.PG.id, 6))
+        assertEquals(15, Player.getBaseOfPosition(Position.C.id, 7))
     }
 
     @Test

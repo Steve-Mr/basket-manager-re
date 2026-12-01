@@ -3,7 +3,87 @@ package top.maary.basketmanager.re.domain.engine
 import top.maary.basketmanager.re.domain.model.*
 import kotlin.random.Random
 
+/**
+ * Modern basketball rookie archetypes used strictly by [DraftEngine] so rookie generation
+ * remains decoupled from [Player.getBaseOfPosition] (OVR & Rulete weights).
+ */
+enum class DraftArchetype(
+    val position: Position,
+    val displayName: String,
+    val offsets: Map<Int, Int>
+) {
+    // PG
+    FLOOR_GENERAL(Position.POINT_GUARD, "Floor General", mapOf(5 to 8, 3 to 5, 7 to 2, 2 to -6, 4 to -5)),
+    SCORING_GUARD(Position.POINT_GUARD, "Scoring Guard", mapOf(7 to 7, 6 to 5, 8 to 4, 2 to -6, 4 to -5)),
+    THREE_AND_D_GUARD(Position.POINT_GUARD, "3&D Guard", mapOf(7 to 6, 3 to 6, 1 to 4, 6 to -4, 4 to -6)),
+    SLASHER_GUARD(Position.POINT_GUARD, "Slasher Guard", mapOf(6 to 8, 1 to 6, 8 to 4, 7 to -4, 2 to -6)),
+
+    // SG
+    SHARPSHOOTER(Position.SHOOTING_GUARD, "Sharpshooter", mapOf(7 to 9, 8 to 6, 5 to 2, 2 to -6, 4 to -5)),
+    TWO_WAY_WING(Position.SHOOTING_GUARD, "Two-Way Wing", mapOf(3 to 6, 1 to 5, 7 to 4, 5 to -4, 4 to -5)),
+    SLASHER_SG(Position.SHOOTING_GUARD, "Slasher", mapOf(6 to 8, 1 to 6, 8 to 3, 2 to -5, 5 to -5)),
+    COMBO_GUARD(Position.SHOOTING_GUARD, "Combo Guard", mapOf(5 to 7, 7 to 5, 6 to 3, 2 to -6, 4 to -5)),
+
+    // SF
+    THREE_AND_D_WING(Position.SMALL_FORWARD, "3&D Wing", mapOf(7 to 6, 3 to 6, 2 to 4, 5 to -5, 6 to -4)),
+    POINT_FORWARD(Position.SMALL_FORWARD, "Point Forward", mapOf(5 to 9, 6 to 5, 4 to 2, 2 to -6, 3 to -4)),
+    TWO_WAY_SCORER(Position.SMALL_FORWARD, "Two-Way Scorer", mapOf(6 to 6, 7 to 6, 1 to 3, 4 to -5, 2 to -4)),
+    ATHLETIC_FINISHER(Position.SMALL_FORWARD, "Athletic Finisher", mapOf(1 to 7, 6 to 6, 4 to 5, 7 to -6, 5 to -5)),
+
+    // PF
+    STRETCH_FOUR(Position.POWER_FORWARD, "Stretch Four", mapOf(7 to 10, 8 to 6, 2 to 2, 6 to -4, 3 to -6)),
+    RIM_RUNNER(Position.POWER_FORWARD, "Rim Runner", mapOf(6 to 7, 4 to 6, 2 to 5, 7 to -6, 5 to -6)),
+    DEFENSIVE_ANCHOR_PF(Position.POWER_FORWARD, "Defensive Anchor", mapOf(2 to 8, 4 to 7, 1 to 5, 7 to -7, 5 to -6)),
+    POINT_FOUR(Position.POWER_FORWARD, "Point Four", mapOf(5 to 8, 6 to 5, 4 to 4, 2 to -5, 3 to -5)),
+
+    // C
+    RIM_PROTECTOR(Position.CENTER, "Rim Protector", mapOf(2 to 9, 4 to 7, 1 to 5, 7 to -7, 5 to -6)),
+    POST_SCORER(Position.CENTER, "Post Scorer", mapOf(6 to 9, 4 to 6, 8 to 4, 7 to -7, 3 to -6)),
+    STRETCH_FIVE(Position.CENTER, "Stretch Five", mapOf(7 to 12, 8 to 7, 2 to 2, 3 to -6, 6 to -4)),
+    PLAYMAKING_CENTER(Position.CENTER, "Playmaking Center", mapOf(5 to 10, 6 to 5, 4 to 5, 7 to -5, 3 to -6));
+
+    companion object {
+        fun randomFor(pos: Position): DraftArchetype {
+            val candidates = entries.filter { it.position == pos }
+            return if (candidates.isNotEmpty()) candidates.random() else THREE_AND_D_WING
+        }
+    }
+}
+
 object DraftEngine {
+
+    /**
+     * Balanced rookie baseline by position (decoupled from [Player.getBaseOfPosition]).
+     */
+    fun getRookieBaseSkill(pos: Int, skill: Int): Int {
+        return when (skill) {
+            1 -> when (pos) { // Physique
+                1 -> 25; 2 -> 26; 3 -> 28; 4 -> 31; else -> 32
+            }
+            2 -> when (pos) { // Block
+                1 -> 14; 2 -> 16; 3 -> 24; 4 -> 30; else -> 32
+            }
+            3 -> when (pos) { // Steal
+                1 -> 29; 2 -> 27; 3 -> 26; 4 -> 19; else -> 14
+            }
+            4 -> when (pos) { // Rebound
+                1 -> 17; 2 -> 20; 3 -> 26; 4 -> 31; else -> 34
+            }
+            5 -> when (pos) { // Pass
+                1 -> 34; 2 -> 28; 3 -> 26; 4 -> 21; else -> 21
+            }
+            6 -> when (pos) { // Shot Interior
+                1 -> 24; 2 -> 26; 3 -> 28; 4 -> 32; else -> 34
+            }
+            7 -> when (pos) { // Shot Exterior
+                1 -> 30; 2 -> 32; 3 -> 28; 4 -> 25; else -> 21
+            }
+            8 -> when (pos) { // Free Throw
+                1 -> 30; 2 -> 30; 3 -> 28; 4 -> 24; else -> 22
+            }
+            else -> 22
+        }
+    }
 
     fun generateDraftProspects(gameId: Long, count: Int = 90): List<Player> {
         val prospects = mutableListOf<Player>()
@@ -23,7 +103,8 @@ object DraftEngine {
 
             val potential = if (isSpecial) 10 else Random.nextInt(3, 10)
             val age = if (isSpecial) 19 else Random.nextInt(19, 23)
-            val baseBonus = if (isSpecial) 15 else (potential * 2)
+            val baseBonus = if (isSpecial) 16 else (potential * 2)
+            val archetype = DraftArchetype.randomFor(pos1)
 
             val name = if (isSpecial) {
                 getSpecialProspectName(pos1)
@@ -32,8 +113,13 @@ object DraftEngine {
             }
 
             fun genSkill(skillType: Int): Int {
-                val base = Player.getBaseOfPosition(pos1.id, skillType)
-                return (base + baseBonus + Random.nextInt(15, 30)).coerceIn(40, 95)
+                val base = getRookieBaseSkill(pos1.id, skillType)
+                val offset = if (isSpecial) {
+                    (archetype.offsets[skillType] ?: 0).coerceAtLeast(0)
+                } else {
+                    archetype.offsets[skillType] ?: 0
+                }
+                return (base + offset + baseBonus + Random.nextInt(15, 30)).coerceIn(40, 95)
             }
 
             prospects.add(
