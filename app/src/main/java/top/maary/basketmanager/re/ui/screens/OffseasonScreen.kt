@@ -24,9 +24,9 @@ import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.components.ContractNegotiationDialog
+import top.maary.basketmanager.re.ui.components.M3PlayerCard
 import top.maary.basketmanager.re.ui.components.PlayerDetailBottomSheet
-import top.maary.basketmanager.re.ui.components.PositionBadge
-import top.maary.basketmanager.re.ui.components.RatingBadge
+import top.maary.basketmanager.re.ui.components.formatCompactSalary
 import top.maary.basketmanager.re.ui.theme.RatingGreen
 import top.maary.basketmanager.re.ui.theme.RatingRed
 import top.maary.basketmanager.re.ui.viewmodel.GameDashboardViewModel
@@ -758,45 +758,16 @@ fun OffseasonPlayerContractRow(
     onNegotiate: () -> Unit,
     onDetail: () -> Unit
 ) {
-    val (marketSalary, openMarketSalary) = remember(player.id) {
+    val (marketSalary, _) = remember(player.id) {
         ContractEngine.calculateMarketDemandSalary(player, isHomeTeamRenewal = true)
     }
 
-    fun formatMoney(amount: Int): String {
-        return if (amount >= 1_000_000) "$${String.format("%.2f", amount / 1_000_000.0)}M" else "$${amount / 1_000}K"
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onDetail),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                RatingBadge(rating = player.overallRating, size = 26)
-                PositionBadge(position = player.positionFirst)
-                Column {
-                    Text(text = player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(
-                        text = "Age ${player.age} • Pot ★${player.potential} • Demands ~${formatMoney(marketSalary)}/yr",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
+    M3PlayerCard(
+        player = player,
+        showReadiness = false,
+        subtitle = "Demands ~${formatCompactSalary(marketSalary)}/yr",
+        onClick = onDetail,
+        trailingContent = {
             if (!readOnly) {
                 Button(
                     onClick = onNegotiate,
@@ -823,5 +794,5 @@ fun OffseasonPlayerContractRow(
                 }
             }
         }
-    }
+    )
 }

@@ -25,10 +25,9 @@ import top.maary.basketmanager.re.domain.engine.DraftEngine
 import top.maary.basketmanager.re.domain.model.DraftPick
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
+import top.maary.basketmanager.re.ui.components.M3PlayerCard
 import top.maary.basketmanager.re.ui.components.PlayerDetailBottomSheet
-import top.maary.basketmanager.re.ui.components.PositionBadge
 import top.maary.basketmanager.re.ui.components.RatingBadge
-import top.maary.basketmanager.re.ui.theme.RatingGreen
 import top.maary.basketmanager.re.ui.viewmodel.GameDashboardViewModel
 
 data class DraftedLogItem(
@@ -320,55 +319,22 @@ fun LiveDraftCeremonyScreen(
                     itemsIndexed(filteredProspects) { index, prospect ->
                         val isSelected = selectedProspectForDraft?.id == prospect.id
 
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedProspectForDraft = prospect
-                                    selectedPlayerForDetail = prospect
-                                },
-                            shape = RoundedCornerShape(8.dp),
-                            border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = "#${index + 1}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(28.dp)
-                                    )
-
-                                    RatingBadge(rating = prospect.overallRating, size = 26)
-
-                                    PositionBadge(position = prospect.positionFirst)
-
-                                    Column {
-                                        Text(prospect.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(
-                                            text = "Age ${prospect.age} • Pot: ${prospect.potential}/10 • Att: ${prospect.attackRating} Def: ${prospect.defenseRating}",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                if (isUserOnTheClock) {
+                        M3PlayerCard(
+                            player = prospect,
+                            selected = isSelected,
+                            showReadiness = false,
+                            leadingContent = {
+                                Text(
+                                    text = "#${index + 1}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(28.dp)
+                                )
+                            },
+                            subtitle = "Att ${prospect.attackRating} · Def ${prospect.defenseRating}",
+                            trailingContent = if (isUserOnTheClock) {
+                                {
                                     IconButton(
                                         onClick = { confirmDraftPlayer = prospect },
                                         modifier = Modifier.size(32.dp)
@@ -381,8 +347,14 @@ fun LiveDraftCeremonyScreen(
                                         )
                                     }
                                 }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                selectedProspectForDraft = prospect
+                                selectedPlayerForDetail = prospect
                             }
-                        }
+                        )
                     }
                 }
             }

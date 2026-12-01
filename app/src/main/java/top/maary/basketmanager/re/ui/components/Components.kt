@@ -1,5 +1,6 @@
 package top.maary.basketmanager.re.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -192,21 +194,39 @@ fun ReadinessPill(
     }
 }
 
+fun formatCompactSalary(salary: Int): String {
+    return when {
+        salary >= 1_000_000 -> "$${String.format(java.util.Locale.US, "%.1f", salary / 1_000_000.0)}M"
+        salary >= 1_000 -> "$${salary / 1_000}K"
+        else -> "$0"
+    }
+}
+
 @Composable
 fun M3PlayerCard(
     player: Player,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
     showReadiness: Boolean = true,
-    customBadge: (@Composable () -> Unit)? = null
+    customBadge: (@Composable () -> Unit)? = null,
+    subtitle: String? = null,
+    selected: Boolean = false,
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-        border = null,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            }
+        ),
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
@@ -216,22 +236,30 @@ fun M3PlayerCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Tiered Potential Star Container + Player Info
+            // Left: Optional Leading Content + Tiered Potential Star Container + Player Info
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                if (leadingContent != null) {
+                    leadingContent()
+                }
+
                 // 1. Potential Star Badge
                 PotentialTierBadge(potential = player.potential)
 
-                // 2. Name, Positions & Age Pill
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                // 2. Name, Positions, Age Pill & Optional Subtitle
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
                         text = player.name,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -260,11 +288,36 @@ fun M3PlayerCard(
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
+
+                        if (!showReadiness && customBadge == null && player.stateInjury > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Text(
+                                    text = "INJ ${player.stateInjury}d",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            // Right: Readiness / Custom Badge + Rating Badge
+            // Right: Readiness / Custom Badge + Rating Badge + Optional Trailing Content
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -280,6 +333,10 @@ fun M3PlayerCard(
                 }
 
                 RatingBadge(rating = player.overallRating, size = 32)
+
+                if (trailingContent != null) {
+                    trailingContent()
+                }
             }
         }
     }
