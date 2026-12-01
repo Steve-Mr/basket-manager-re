@@ -209,7 +209,7 @@ fun FreeAgencyScreen(
     negotiationFeedback?.let { (accepted, msg) ->
         AlertDialog(
             onDismissRequest = { negotiationFeedback = null },
-            title = { Text(if (accepted) "Signing Successful! ✅" else "Negotiation Failed ❌") },
+            title = { Text(if (accepted) "Signing Successful" else "Negotiation Failed") },
             text = { Text(msg) },
             confirmButton = {
                 Button(onClick = { negotiationFeedback = null }) {
@@ -274,7 +274,7 @@ fun DraftScreen(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Season $currentSeason Draft Class • Ceremony will take place on Offseason Day 230.",
+                        text = "Season $currentSeason Draft Class • Ceremony takes place on Offseason Days 231-232.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

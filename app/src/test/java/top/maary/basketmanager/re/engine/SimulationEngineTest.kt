@@ -699,4 +699,74 @@ class SimulationEngineTest {
         val (_, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(pool)
         assertTrue("Overload pool (> 650) should retire some low-OVR uncontracted FAs", retired.isNotEmpty())
     }
+
+    @Test
+    fun testMultiSeasonEngineCycle() {
+        val teams = (1..30).map { i ->
+            val divId = if (i <= 15) ((i - 1) / 5) + 1 else ((i - 16) / 5) + 4
+            val div = Division.fromId(divId)
+            Team(id = i.toLong(), gameId = 1, name = "T$i", conference = div.conference, division = div, salaryCap = 70_000_000)
+        }
+        var players = (1..30).flatMap { t ->
+            (1..14).map { j ->
+                val id = (t * 100 + j).toLong()
+                Player(
+                    id = id, gameId = 1, teamId = t.toLong(), name = "Player $id",
+                    age = 22 + (j % 12), potential = 7, yearsContract = (j % 3) + 1, salary = 3_000_000,
+                    positionFirst = Position.fromId((j % 5) + 1),
+                    skillPhysique = 76, skillBlock = 72, skillSteal = 72, skillRebound = 74,
+                    skillPass = 74, skillShotInterior = 76, skillShotExterior = 74, skillShotFree = 76
+                )
+            }
+        }
+        var caps = teams.associate { it.id to it.salaryCap }.toMutableMap()
+
+        for (season in 1..3) {
+            val schedule = SeasonCalendarEngine.generateSeasonSchedule(gameId = 1, teams = teams)
+            assertEquals("Season $season should generate 1230 matches", 1230, schedule.size)
+
+            val standings = teams.mapIndexed { idx, team ->
+                val wins = 55 - idx
+                StandingsItem(
+                    teamId = team.id, teamName = team.name, conference = team.conference, division = team.division,
+                    gamesWon = wins, gamesLost = 82 - wins, pointsScored = 8200 - idx * 20, pointsAllowed = 7800 + idx * 10
+                )
+            }
+            val east = standings.filter { it.conference == Conference.EAST }.sortedByDescending { it.gamesWon }
+            val west = standings.filter { it.conference == Conference.WEST }.sortedByDescending { it.gamesWon }
+            val r1 = PlayoffsEngine.generatePlayoffFirstRound(1, east, west)
+            assertEquals(8, r1.size)
+
+            val capAdj = FinanceEngine.calculateSalaryCapAdjustments(standings, r1)
+            caps.forEach { (id, cap) ->
+                caps[id] = (cap + (capAdj[id]?.deltaSalaryCap ?: 0)).coerceIn(FinanceEngine.SALARY_CAP_MIN, FinanceEngine.SALARY_CAP_MAX)
+                assertTrue(caps[id]!! in FinanceEngine.SALARY_CAP_MIN..FinanceEngine.SALARY_CAP_MAX)
+            }
+
+            val (active, _) = PlayerDevelopmentEngine.handleSeasonRetirements(players)
+            assertTrue(active.isNotEmpty())
+
+            val draftOrder = DraftEngine.calculateDraftOrder(standings)
+            assertEquals(30, draftOrder.size)
+            val prospects = DraftEngine.generateDraftProspects(gameId = 1, count = 90)
+            assertEquals(90, prospects.size)
+
+            val pickValues = TradeEvaluationEngine.calculateDynamicPickMarketValues(
+                teams = teams,
+                teamPlayersMap = active.filter { it.teamId != null }.groupBy { it.teamId!! },
+                draftOrderByPosition = draftOrder.mapIndexed { idx, tid -> tid to (idx + 1) }.toMap()
+            )
+            assertEquals(30, pickValues.size)
+
+            val faPool = active.filter { it.teamId == null } + prospects.take(30)
+            val cpuSignings = FreeAgencyEngine.evaluateCpuSignings(
+                teams = teams.map { it.copy(salaryCap = caps[it.id]!!) },
+                freeAgents = faPool,
+                teamPlayersMap = active.filter { it.teamId != null }.groupBy { it.teamId!! },
+                userTeamId = 1L
+            )
+            val signedMap = cpuSignings.associate { (p, _) -> p.id to p }
+            players = active.map { signedMap[it.id] ?: it }
+        }
+    }
 }

@@ -148,6 +148,9 @@ class GameDashboardViewModel(
     }
 
     suspend fun refreshGameData(g: GameSession) {
+        val teams = repository.getTeams(g.id)
+        _allTeams.value = teams
+        _userTeam.value = teams.find { it.id == g.userTeamId }
         _userRoster.value = repository.getTeamPlayers(g.userTeamId)
         _userTactic.value = repository.getTactic(g.userTeamId)
         _standings.value = repository.getStandings(g.id)

@@ -1516,6 +1516,25 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     }
                     updateDynamicDraftPickValuesDirect(db, gameId)
 
+                    // Re-optimize lineups for Season N+1 so no team starts with empty or departed slots
+                    teams.forEach { t ->
+                        val teamPlayers = getTeamPlayersDirect(db, t.id)
+                        val rosterIds = teamPlayers.map { it.id }.toSet()
+                        val existingTactic = getTactic(t.id) ?: Tactic(gameId = gameId, teamId = t.id)
+                        val hasMissingSlot = existingTactic.rotationIds.size < 10 ||
+                            existingTactic.rotationIds.any { it !in rosterIds }
+                        val updatedTactic = if (t.id != game.userTeamId || game.autoLineupEnabled || hasMissingSlot) {
+                            LineupOptimizer.optimizeLineup(teamPlayers, existingTactic)
+                        } else {
+                            existingTactic
+                        }
+                        if (existingTactic.id > 0) {
+                            db.update(DB.TABLE_TACTIC, tacticToContentValues(updatedTactic.toEntity()), "id = ?", arrayOf(existingTactic.id.toString()))
+                        } else {
+                            insertTacticDirect(db, updatedTactic.toEntity())
+                        }
+                    }
+
                     val newSchedule = SeasonCalendarEngine.generateSeasonSchedule(gameId, teams)
                     newSchedule.forEach { m -> insertMatchDirect(db, m.toEntity()) }
 
@@ -1547,7 +1566,8 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
 
     override suspend fun autoSimulateTo(gameId: Long, targetMatchday: Int, onProgress: (Int, String) -> Unit): GameSession = withContext(Dispatchers.IO) {
         var current = getGame(gameId) ?: throw IllegalStateException("Game not found")
-        while (current.currentMatchday < targetMatchday) {
+        val startSeason = current.currentSeason
+        while (current.currentMatchday < targetMatchday && current.currentSeason == startSeason) {
             val prevUserPlayers = getTeamPlayers(current.userTeamId).associateBy { it.id }
             onProgress(current.currentMatchday, "Simulating Day ${current.currentMatchday}...")
             current = advanceMatchday(gameId)

@@ -38,13 +38,16 @@ fun ScheduleScreen(
     val scope = rememberCoroutineScope()
 
     val currentDay = game?.currentMatchday ?: 1
+    val currentSeason = game?.currentSeason ?: 1
+    val isPlayoffs = currentDay in 167..225
+    val isOffseason = currentDay >= 226
     val isPostseason = currentDay > 166
 
     // Primary View Tabs: 0: Calendar Matches, 1: Playoff Bracket Tree
     var selectedViewTab by remember(isPostseason) { mutableIntStateOf(if (isPostseason) 1 else 0) }
 
     var selectedFilterTeamId by remember { mutableStateOf<Long?>(userTeam?.id) }
-    var selectedMatchday by remember { mutableIntStateOf(currentDay.coerceIn(1, 225)) }
+    var selectedMatchday by remember(currentSeason) { mutableIntStateOf(currentDay.coerceIn(1, 225)) }
     var filterMode by remember { mutableIntStateOf(1) } // 0: By Team, 1: By Matchday Stepper
     var showQuickJumpDialog by remember { mutableStateOf(false) }
 
@@ -59,7 +62,7 @@ fun ScheduleScreen(
 
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
 
-    LaunchedEffect(game?.id, selectedFilterTeamId, selectedMatchday, filterMode, selectedViewTab) {
+    LaunchedEffect(game?.id, currentSeason, currentDay, selectedFilterTeamId, selectedMatchday, filterMode, selectedViewTab) {
         val gId = game?.id ?: return@LaunchedEffect
         if (selectedViewTab == 0) {
             if (filterMode == 0) {
@@ -89,8 +92,13 @@ fun ScheduleScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
+                val phaseLabel = when {
+                    isOffseason -> "Offseason"
+                    isPlayoffs -> "Playoffs"
+                    else -> "Regular Season"
+                }
                 Text(
-                    text = "Season ${game?.currentSeason ?: 1} • Day $currentDay / 234 (${if (isPostseason) "Playoffs Active 🏆" else "Regular Season"})",
+                    text = "Season $currentSeason • Day $currentDay / 234 ($phaseLabel)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -112,7 +120,11 @@ fun ScheduleScreen(
                         tint = if (isPostseason) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = if (isPostseason) "Playoffs Active 🏆" else "Regular Season",
+                        text = when {
+                            isOffseason -> "Offseason"
+                            isPlayoffs -> "Playoffs"
+                            else -> "Regular Season"
+                        },
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 11.sp,
                         color = if (isPostseason) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer

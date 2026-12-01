@@ -87,13 +87,11 @@ fun LiveDraftCeremonyScreen(
                     years = pl.yearsContract
                 )
             }
-            if (history.isNotEmpty()) {
-                draftLog = history
-            }
+            draftLog = history
         }
     }
 
-    LaunchedEffect(game?.id) {
+    LaunchedEffect(game?.id, game?.currentSeason, game?.currentMatchday) {
         viewModel.ensureDraftReady {
             refreshProspects()
             loadDraftHistory()
