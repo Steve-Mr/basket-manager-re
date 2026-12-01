@@ -3,6 +3,9 @@ package top.maary.basketmanager.re.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import top.maary.basketmanager.re.BasketManagerApplication
+import top.maary.basketmanager.re.domain.engine.CpuTargetInquiryResult
+import top.maary.basketmanager.re.domain.engine.CpuTradeBid
+import top.maary.basketmanager.re.domain.engine.TradeEvaluationResult
 import top.maary.basketmanager.re.domain.model.*
 import top.maary.basketmanager.re.domain.repository.GameRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +131,9 @@ class GameDashboardViewModel(
     private val _challenges = MutableStateFlow<List<ChallengeAchievement>>(emptyList())
     val challenges: StateFlow<List<ChallengeAchievement>> = _challenges.asStateFlow()
 
+    private val _userTeamSchedule = MutableStateFlow<List<Match>>(emptyList())
+    val userTeamSchedule: StateFlow<List<Match>> = _userTeamSchedule.asStateFlow()
+
     private val _isSimulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = _isSimulating.asStateFlow()
 
@@ -162,6 +168,7 @@ class GameDashboardViewModel(
         _draftProspects.value = repository.getDraftProspects(g.id)
         _playoffSeries.value = repository.getPlayoffSeries(g.id)
         _challenges.value = repository.getChallenges()
+        _userTeamSchedule.value = repository.getTeamMatches(g.id, g.userTeamId)
 
         val players = repository.getPlayers(g.id)
         _allPlayers.value = players
@@ -300,16 +307,17 @@ class GameDashboardViewModel(
         onHaltOnInjury: (List<Player>) -> Unit = {}
     ) {
         val currentGame = _game.value ?: return
-        val injuredStarters = getInjuredStartingPlayers()
+        val isOffseason = currentGame.currentMatchday >= 226
+        val injuredStarters = if (isOffseason) emptyList() else getInjuredStartingPlayers()
 
-        if (injuredStarters.isNotEmpty() && !autoAdjustIfInjured && !currentGame.autoLineupEnabled) {
+        if (!isOffseason && injuredStarters.isNotEmpty() && !autoAdjustIfInjured && !currentGame.autoLineupEnabled) {
             onHaltOnInjury(injuredStarters)
             return
         }
 
         viewModelScope.launch {
             _isSimulating.value = true
-            if (autoAdjustIfInjured || currentGame.autoLineupEnabled) {
+            if (!isOffseason && (autoAdjustIfInjured || currentGame.autoLineupEnabled)) {
                 optimizeUserLineup()
             }
             _simulationProgressText.value = "Simulating Day ${currentGame.currentMatchday}..."
@@ -456,5 +464,65 @@ class GameDashboardViewModel(
     suspend fun getMatchesForDay(day: Int): List<Match> {
         val gId = _game.value?.id ?: return emptyList()
         return repository.getMatchesForDay(gId, day)
+    }
+
+    suspend fun getTeamDraftPicks(teamId: Long): List<DraftPick> {
+        return repository.getTeamDraftPicks(teamId)
+    }
+
+    fun clearUserLineup() {
+        val tactic = _userTactic.value ?: return
+        val cleared = tactic.copy(
+            starterPgId = null,
+            starterSgId = null,
+            starterSfId = null,
+            starterPfId = null,
+            starterCId = null,
+            reservePgId = null,
+            reserveSgId = null,
+            reserveSfId = null,
+            reservePfId = null,
+            reserveCId = null
+        )
+        updateTactic(cleared)
+    }
+
+    fun validateUserLineup(): Boolean {
+        val tactic = _userTactic.value ?: return false
+        val rotation = tactic.rotationIds
+        if (rotation.size != 10 || rotation.distinct().size != 10) return false
+        val rosterMap = _userRoster.value.associateBy { it.id }
+        return rotation.all { id ->
+            val p = rosterMap[id]
+            p != null && p.stateInjury <= 0
+        }
+    }
+
+    suspend fun findShopOffers(
+        offeredPlayerIds: List<Long>,
+        offeredPickIds: List<Long>
+    ): List<CpuTradeBid> {
+        val userTeamId = _userTeam.value?.id ?: return emptyList()
+        return repository.findShopTradeOffers(userTeamId, offeredPlayerIds, offeredPickIds)
+    }
+
+    suspend fun inquireTargetTeam(
+        targetTeamId: Long,
+        requestedPlayerIds: List<Long>,
+        requestedPickIds: List<Long>
+    ): CpuTargetInquiryResult {
+        val userTeamId = _userTeam.value?.id ?: return CpuTargetInquiryResult(
+            success = false,
+            message = "No user team loaded"
+        )
+        return repository.askTargetTradeDemand(userTeamId, targetTeamId, requestedPlayerIds, requestedPickIds)
+    }
+
+    suspend fun executeTradeProposal(proposal: TradeProposal): TradeEvaluationResult {
+        val result = repository.executeTrade(proposal)
+        if (result.accepted) {
+            _game.value?.let { refreshGameData(it) }
+        }
+        return result
     }
 }
