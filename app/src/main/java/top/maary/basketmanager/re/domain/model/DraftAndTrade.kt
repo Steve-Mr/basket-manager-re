@@ -25,7 +25,7 @@ data class GameSession(
     val currentSeason: Int = 1,
     val currentMatchday: Int = 1,
     val userTeamId: Long = 0,
-    val autoLineupEnabled: Boolean = true,
+    val autoLineupEnabled: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val lastPlayedAt: Long = System.currentTimeMillis()
 )
