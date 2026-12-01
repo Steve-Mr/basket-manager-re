@@ -98,6 +98,27 @@ fun ratingTextColor(value: Int): Color {
 }
 
 @Composable
+fun RatingBadge(
+    rating: Int,
+    modifier: Modifier = Modifier
+) {
+    val tint = ratingTextColor(rating)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = tint.copy(alpha = 0.14f)
+    ) {
+        Text(
+            text = "$rating",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
 fun stateTextColor(value: Int): Color {
     return when {
         value >= 80 -> RatingGreen

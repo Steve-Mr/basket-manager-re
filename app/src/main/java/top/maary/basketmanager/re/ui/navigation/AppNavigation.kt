@@ -119,6 +119,7 @@ fun HomeShell(
     val game by viewModel.game.collectAsState()
     val userTeam by viewModel.userTeam.collectAsState()
     val allTeams by viewModel.allTeams.collectAsState()
+    val allPlayers by viewModel.allPlayers.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
     val newsList by viewModel.news.collectAsState()
     val playoffSeries by viewModel.playoffSeries.collectAsState()
@@ -131,6 +132,7 @@ fun HomeShell(
     val currentSeason = game?.currentSeason ?: 1
     val userTeamId = userTeam?.id ?: -1L
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
+    val playerMap = remember(allPlayers) { allPlayers.associateBy { it.id } }
 
     // Navigation backstack starting at News (BM15 default home)
     val backStack = remember(game?.id) {
@@ -451,7 +453,7 @@ fun HomeShell(
                     title = {
                         Column {
                             Text(
-                                text = routeTitle(currentRoute, teamMap),
+                                text = routeTitle(currentRoute, teamMap, playerMap),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -876,11 +878,15 @@ private fun DrawerMenuItem(
 }
 
 @Composable
-private fun routeTitle(route: HomeRoute, teamMap: Map<Long, top.maary.basketmanager.re.domain.model.Team>): String {
+private fun routeTitle(
+    route: HomeRoute,
+    teamMap: Map<Long, top.maary.basketmanager.re.domain.model.Team>,
+    playerMap: Map<Long, Player>
+): String {
     return when (route) {
         is HomeRoute.News -> stringResource(R.string.home_drawer_management_news)
         is HomeRoute.Team -> teamMap[route.teamId]?.fullName ?: stringResource(R.string.home_drawer_management_team)
-        is HomeRoute.Player -> stringResource(R.string.player_tab_skills)
+        is HomeRoute.Player -> playerMap[route.playerId]?.name ?: stringResource(R.string.player_tab_skills)
         is HomeRoute.Calendar -> stringResource(R.string.home_drawer_management_calendar)
         is HomeRoute.Classification -> stringResource(R.string.home_drawer_management_classification)
         is HomeRoute.Playoffs -> stringResource(R.string.home_drawer_management_playoffs)

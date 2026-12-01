@@ -67,7 +67,7 @@ fun SelectTeamScreen(
         )
         divisions.flatMap { (division, codes) ->
             codes.map { code ->
-                val squad = allRosterPlayers.filter { it.teamCode == code }
+                val squad = allRosterPlayers.filter { it.teamCode == code }.map { it.player }
                 val team = Team(
                     name = code,
                     fullName = code,
