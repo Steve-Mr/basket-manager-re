@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.CpuTargetDemand
 import top.maary.basketmanager.re.domain.engine.CpuTargetInquiryResult
 import top.maary.basketmanager.re.domain.engine.CpuTradeBid
 import top.maary.basketmanager.re.domain.model.*
@@ -55,8 +56,18 @@ fun TradeScreen(
     var shopBids by remember { mutableStateOf<List<CpuTradeBid>>(emptyList()) }
     var bidIndex by remember { mutableIntStateOf(0) }
     var inquiryResult by remember { mutableStateOf<CpuTargetInquiryResult?>(null) }
+    var inquiryOptions by remember { mutableStateOf<List<CpuTargetDemand>>(emptyList()) }
+    var inquiryIndex by remember { mutableIntStateOf(0) }
     var inspectedPlayer by remember { mutableStateOf<Player?>(null) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
+
+    fun clearOfferResults() {
+        shopBids = emptyList()
+        bidIndex = 0
+        inquiryResult = null
+        inquiryOptions = emptyList()
+        inquiryIndex = 0
+    }
 
     val teamPlayers = remember(selectedTeamId, allPlayers) {
         allPlayers.filter { it.teamId == selectedTeamId }.sortedByDescending { it.overallRating }
@@ -158,6 +169,18 @@ fun TradeScreen(
                             feedbackMessage = res.message.ifBlank { errNoOtherOffers }
                         } else {
                             inquiryResult = res
+                            inquiryOptions = res.demandOptions.ifEmpty {
+                                listOf(
+                                    CpuTargetDemand(
+                                        demandedPlayers = res.demandedPlayers,
+                                        demandedDraftPicks = res.demandedDraftPicks,
+                                        valueDemanded = 0.0,
+                                        salaryNetChange = 0,
+                                        summaryNote = res.message
+                                    )
+                                )
+                            }
+                            inquiryIndex = 0
                         }
                     }
                     isSearching = false
@@ -191,6 +214,7 @@ fun TradeScreen(
             selectedValue = selectedTeamId,
             onSelect = {
                 selectedTeamId = it
+                clearOfferResults()
                 showTeamPicker = false
             },
             onDismiss = { showTeamPicker = false }
@@ -213,6 +237,7 @@ fun TradeScreen(
                 if (slots[slotIdx] != null) {
                     TextButton(onClick = {
                         slots = slots.toMutableList().apply { set(slotIdx, null) }
+                        clearOfferResults()
                         pickingSlotIndex = null
                     }) {
                         Text(stringResource(R.string.button_remove))
@@ -241,6 +266,7 @@ fun TradeScreen(
                         starRank = sRank,
                         onClick = {
                             slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PlayerAsset(p)) }
+                            clearOfferResults()
                             pickingSlotIndex = null
                         },
                         onLongClick = { inspectedPlayer = p }
@@ -253,6 +279,7 @@ fun TradeScreen(
                         TextButton(
                             onClick = {
                                 slots = slots.toMutableList().apply { set(slotIdx, TradeAsset.PickAsset(pick, origCode)) }
+                                clearOfferResults()
                                 pickingSlotIndex = null
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -271,12 +298,15 @@ fun TradeScreen(
     // Rich Shop Offers Dialog (shows full player rows + tap-to-inspect details)
     if (shopBids.isNotEmpty()) {
         val currentBid = shopBids[bidIndex.coerceIn(0, shopBids.lastIndex)]
+        val distinctTeams = remember(shopBids) { shopBids.map { it.partnerTeam.id }.distinct().size }
         val userPlayersOut = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player }
         val userPicksOut = slots.filterIsInstance<TradeAsset.PickAsset>()
 
         Bm15WideDialog(
             title = "${stringResource(R.string.trade_offers_title)} (${currentBid.partnerTeam.fullName})",
-            subtitle = if (shopBids.size > 1) "${bidIndex + 1} / ${shopBids.size}" else null,
+            subtitle = if (shopBids.size > 1) {
+                stringResource(R.string.trade_shop_pool_subtitle, bidIndex + 1, shopBids.size, distinctTeams)
+            } else null,
             onDismissRequest = { shopBids = emptyList() },
             actions = {
                 TextButton(onClick = { shopBids = emptyList() }) {
@@ -284,7 +314,12 @@ fun TradeScreen(
                 }
                 if (shopBids.size > 1) {
                     FilledTonalButton(onClick = {
-                        bidIndex = (bidIndex + 1) % shopBids.size
+                        if (bidIndex + 1 < shopBids.size) {
+                            bidIndex += 1
+                        } else {
+                            shopBids = reshuffleAvoidingCurrent(shopBids, currentBid)
+                            bidIndex = 0
+                        }
                     }) {
                         Text(stringResource(R.string.button_try_other))
                     }
@@ -298,13 +333,15 @@ fun TradeScreen(
                         teamAPlayerIds = userPlayersOut.map { it.id },
                         teamADraftPickIds = userPicksOut.map { it.pick.id },
                         teamBPlayerIds = currentBid.offeredPlayers.map { it.id },
-                        teamBDraftPickIds = currentBid.offeredDraftPicks.map { it.id }
+                        teamBDraftPickIds = currentBid.offeredDraftPicks.map { it.id },
+                        origin = TradeOrigin.SHOP_OFFER
                     )
                     shopBids = emptyList()
                     scope.launch {
                         val res = viewModel.executeTradeProposal(proposal)
                         if (res.isAccepted) {
                             slots = listOf(null, null, null)
+                            clearOfferResults()
                             feedbackMessage = tradeDoneMsg
                         } else {
                             feedbackMessage = res.reasonMessage
@@ -334,31 +371,58 @@ fun TradeScreen(
 
     // Rich Target Inquiry Dialog (shows full player rows + tap-to-inspect details)
     inquiryResult?.let { res ->
+        val currentDemand = inquiryOptions.getOrNull(inquiryIndex.coerceIn(0, (inquiryOptions.size - 1).coerceAtLeast(0)))
+            ?: CpuTargetDemand(res.demandedPlayers, res.demandedDraftPicks, 0.0, 0, res.message)
         val requestedPlayers = slots.filterIsInstance<TradeAsset.PlayerAsset>().map { it.player }
         val requestedPicks = slots.filterIsInstance<TradeAsset.PickAsset>().map { it.pick }
 
         Bm15WideDialog(
             title = "${stringResource(R.string.trade_offers_title)} (${res.targetTeam.fullName})",
-            onDismissRequest = { inquiryResult = null },
+            subtitle = if (inquiryOptions.size > 1) {
+                stringResource(R.string.trade_inquiry_pool_subtitle, inquiryIndex + 1, inquiryOptions.size)
+            } else null,
+            onDismissRequest = {
+                inquiryResult = null
+                inquiryOptions = emptyList()
+            },
             actions = {
-                TextButton(onClick = { inquiryResult = null }) {
+                TextButton(onClick = {
+                    inquiryResult = null
+                    inquiryOptions = emptyList()
+                }) {
                     Text(stringResource(R.string.button_cancel))
+                }
+                if (inquiryOptions.size > 1) {
+                    FilledTonalButton(onClick = {
+                        if (inquiryIndex + 1 < inquiryOptions.size) {
+                            inquiryIndex += 1
+                        } else {
+                            inquiryOptions = reshuffleAvoidingCurrent(inquiryOptions, currentDemand)
+                            inquiryIndex = 0
+                        }
+                    }) {
+                        Text(stringResource(R.string.button_try_other))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
                 Button(onClick = {
                     val userId = userTeam?.id ?: return@Button
                     val proposal = TradeProposal(
                         teamAId = userId,
                         teamBId = res.targetTeam.id,
-                        teamAPlayerIds = res.demandedPlayers.map { it.id },
-                        teamADraftPickIds = res.demandedDraftPicks.map { it.id },
+                        teamAPlayerIds = currentDemand.demandedPlayers.map { it.id },
+                        teamADraftPickIds = currentDemand.demandedDraftPicks.map { it.id },
                         teamBPlayerIds = requestedPlayers.map { it.id },
-                        teamBDraftPickIds = requestedPicks.map { it.id }
+                        teamBDraftPickIds = requestedPicks.map { it.id },
+                        origin = TradeOrigin.TARGET_INQUIRY
                     )
                     inquiryResult = null
+                    inquiryOptions = emptyList()
                     scope.launch {
                         val exec = viewModel.executeTradeProposal(proposal)
                         if (exec.isAccepted) {
                             slots = listOf(null, null, null)
+                            clearOfferResults()
                             feedbackMessage = tradeDoneMsg
                         } else {
                             feedbackMessage = exec.reasonMessage
@@ -373,8 +437,8 @@ fun TradeScreen(
                 teamALabel = userTeam?.fullName ?: "",
                 teamAAccent = userTeam?.let { parseTeamColor(it.colorHex, MaterialTheme.colorScheme.primary) }
                     ?: MaterialTheme.colorScheme.primary,
-                teamAPlayers = res.demandedPlayers,
-                teamAPicks = res.demandedDraftPicks,
+                teamAPlayers = currentDemand.demandedPlayers,
+                teamAPicks = currentDemand.demandedDraftPicks,
                 teamBLabel = res.targetTeam.fullName,
                 teamBAccent = parseTeamColor(res.targetTeam.colorHex, MaterialTheme.colorScheme.secondary),
                 teamBPlayers = requestedPlayers,
@@ -409,6 +473,20 @@ fun TradeScreen(
             }
         )
     }
+}
+
+private fun <T> reshuffleAvoidingCurrent(items: List<T>, current: T): List<T> {
+    if (items.size <= 1) return items
+    val shuffled = items.shuffled().toMutableList()
+    if (shuffled.first() == current) {
+        val swapIdx = (1 until shuffled.size).firstOrNull { shuffled[it] != current }
+        if (swapIdx != null) {
+            val tmp = shuffled[0]
+            shuffled[0] = shuffled[swapIdx]
+            shuffled[swapIdx] = tmp
+        }
+    }
+    return shuffled
 }
 
 @Composable

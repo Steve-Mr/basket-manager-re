@@ -388,6 +388,8 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="trade_your_team_hint">選擇本隊籌碼：尋找其他球隊報價</string>
     <string name="trade_other_team_hint">選擇目標籌碼：詢價 %1$s 所需回報</string>
     <string name="trade_offers_title">交易方案</string>
+    <string name="trade_shop_pool_subtitle">報價 %1$d / %2$d（%3$d 支球隊）</string>
+    <string name="trade_inquiry_pool_subtitle">方案 %1$d / %2$d</string>
     <string name="draft_current_pick">第 %1$s 輪 • 第 %2$s 順位 (%3$s)</string>
     <string name="draft_your_turn">輪到你選秀！點擊新秀完成選擇</string>
     <string name="draft_complete">本輪選秀已完成</string>

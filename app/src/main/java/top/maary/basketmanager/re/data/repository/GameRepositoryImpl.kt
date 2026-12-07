@@ -799,7 +799,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         val currentMatchday = getGame(teamA.gameId)?.currentMatchday ?: 1
 
         val eval = TradeEvaluationEngine.evaluateTrade(
-            teamA, teamB, teamAPlayers, teamBPlayers, teamADraftPicks, teamBDraftPicks, teamARoster, teamBRoster, currentMatchday
+            teamA, teamB, teamAPlayers, teamBPlayers, teamADraftPicks, teamBDraftPicks, teamARoster, teamBRoster, currentMatchday, proposal.origin
         )
 
         if (eval.isAccepted) {

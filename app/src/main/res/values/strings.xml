@@ -391,6 +391,8 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="trade_your_team_hint">Your assets selected: AI teams will bid for them</string>
     <string name="trade_other_team_hint">Target assets selected: inquire what %1$s demands</string>
     <string name="trade_offers_title">Trade Proposal</string>
+    <string name="trade_shop_pool_subtitle">Offer %1$d / %2$d (%3$d teams)</string>
+    <string name="trade_inquiry_pool_subtitle">Package %1$d / %2$d</string>
     <string name="draft_current_pick">Round %1$s • Pick #%2$s (%3$s)</string>
     <string name="draft_your_turn">Your Pick! Tap a prospect to draft</string>
     <string name="draft_complete">Round Complete</string>

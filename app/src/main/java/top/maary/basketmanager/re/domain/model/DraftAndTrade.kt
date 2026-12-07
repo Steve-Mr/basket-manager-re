@@ -10,13 +10,20 @@ data class DraftPick(
     val marketValue: Double = 0.0
 )
 
+enum class TradeOrigin {
+    MANUAL,
+    SHOP_OFFER,
+    TARGET_INQUIRY
+}
+
 data class TradeProposal(
     val teamAId: Long,
     val teamBId: Long,
     val teamAPlayerIds: List<Long> = emptyList(),
     val teamBPlayerIds: List<Long> = emptyList(),
     val teamADraftPickIds: List<Long> = emptyList(),
-    val teamBDraftPickIds: List<Long> = emptyList()
+    val teamBDraftPickIds: List<Long> = emptyList(),
+    val origin: TradeOrigin = TradeOrigin.MANUAL
 )
 
 data class GameSession(
