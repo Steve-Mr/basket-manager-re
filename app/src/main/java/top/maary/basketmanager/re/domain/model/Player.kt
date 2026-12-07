@@ -53,16 +53,18 @@ data class Player(
         get() = calculateAverageSkill(positionFirst, attack = true, defense = true)
 
     val value: Double
-        get() = overallRating.toDouble() + (potential * 2.0) - (age / 2.0)
+        get() = overallRatingExact + (potential * 2.0) - (age / 2).toDouble()
 
     val marketValue: Double
         get() {
             val valDiff = value - 70.0
-            var mv = (((valDiff * abs(valDiff)) / 4.0) - ((salary.toDouble() / 2500000.0) + (((age - 18) * (age - 18)).toDouble() / 15.0))) + 10.0
+            val salaryPenalty = salary / 2_500_000
+            val agePenalty = ((age - 18) * (age - 18)) / 15
+            var mv = ((valDiff * abs(valDiff)) / 4.0) - (salaryPenalty + agePenalty).toDouble() + 10.0
             if (age < 24 && potential > 8) {
                 mv += potential.toDouble()
             }
-            if (overallRating > 79) {
+            if (overallRatingExact > 79.0) {
                 mv += (potential + 10).toDouble()
             }
             return if (mv < 0.0) mv / 4.0 else mv

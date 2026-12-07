@@ -4,7 +4,8 @@ import top.maary.basketmanager.re.domain.model.DraftPick
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.domain.model.Team
-import kotlin.math.abs
+import top.maary.basketmanager.re.domain.model.TradeOrigin
+import kotlin.random.Random
 
 data class TradeEvaluationResult(
     val isAccepted: Boolean,
@@ -24,18 +25,47 @@ data class CpuTradeBid(
     val summaryNote: String
 )
 
+data class CpuTargetDemand(
+    val demandedPlayers: List<Player>,
+    val demandedDraftPicks: List<DraftPick>,
+    val valueDemanded: Double,
+    val salaryNetChange: Int,
+    val summaryNote: String
+)
+
 data class CpuTargetInquiryResult(
     val isPossible: Boolean,
     val targetTeam: Team,
     val demandedPlayers: List<Player>,
     val demandedDraftPicks: List<DraftPick>,
-    val message: String
+    val message: String,
+    val demandOptions: List<CpuTargetDemand> = emptyList()
 )
 
 object TradeEvaluationEngine {
 
     const val PICK_VALUE_R1 = 25.0
     const val PICK_VALUE_R2 = 8.0
+    private const val MAX_SHOP_BIDS_PER_TEAM = 25
+    private const val MAX_INQUIRY_DEMANDS = 100
+
+    private sealed interface CandidateAsset {
+        val marketValue: Double
+        val salary: Int
+        val playerCount: Int
+
+        data class PlayerItem(val player: Player) : CandidateAsset {
+            override val marketValue: Double = player.marketValue
+            override val salary: Int = player.salary
+            override val playerCount: Int = 1
+        }
+
+        data class PickItem(val pick: DraftPick) : CandidateAsset {
+            override val marketValue: Double = pickMarketValue(pick)
+            override val salary: Int = 0
+            override val playerCount: Int = 0
+        }
+    }
 
     fun pickMarketValue(pick: DraftPick): Double {
         return if (pick.marketValue > 0.0) pick.marketValue
@@ -130,8 +160,31 @@ object TradeEvaluationEngine {
         return salaryIn <= salaryOut || (currentSalary - salaryOut + salaryIn) <= teamCap
     }
 
-    private fun minRosterSizeForDay(currentMatchday: Int): Int {
-        return if (currentMatchday == 230 || currentMatchday == 231) 7 else 13
+    internal fun minRosterSizeForDay(currentMatchday: Int): Int {
+        return if (currentMatchday == 230) 7 else 13
+    }
+
+    internal fun calculateValueWindow(baseValue: Double): Pair<Double, Double> {
+        val v1 = (3.0 * baseValue) / 100.0
+        var v2 = (12.0 * baseValue) / 100.0
+        if (v2 - v1 < 7.0) {
+            v2 = v1 + 7.0
+        }
+        return v1 to v2
+    }
+
+    private fun formatAssetSummary(
+        players: List<Player>,
+        picks: List<DraftPick>,
+        useFullName: Boolean = false
+    ): String {
+        val playerPart = players.joinToString(", ") { if (useFullName) it.name else it.shortName }
+        val pickPart = picks.joinToString(" + ") { "Round ${it.round} Pick" }
+        return when {
+            playerPart.isNotEmpty() && pickPart.isNotEmpty() -> "$playerPart + $pickPart"
+            playerPart.isNotEmpty() -> playerPart
+            else -> pickPart
+        }
     }
 
     fun evaluateTrade(
@@ -143,7 +196,8 @@ object TradeEvaluationEngine {
         teamBDraftPicks: List<DraftPick>,
         teamARoster: List<Player>,
         teamBRoster: List<Player>,
-        currentMatchday: Int = 1
+        currentMatchday: Int = 1,
+        origin: TradeOrigin = TradeOrigin.MANUAL
     ): TradeEvaluationResult {
         if (teamAPlayers.isEmpty() && teamADraftPicks.isEmpty()) {
             return TradeEvaluationResult(false, "Your team must include at least one player or draft pick.", 0.0, 0.0, 0, 0)
@@ -180,8 +234,8 @@ object TradeEvaluationEngine {
             return TradeEvaluationResult(false, "${teamB.name} exceeds salary cap ($${newSalaryB / 1_000_000}M / $${teamB.salaryCap / 1_000_000}M).", 0.0, 0.0, salaryBOut - salaryAOut, salaryAOut - salaryBOut)
         }
 
-        // AI positional depth protection
-        if (!hasPositionalDepthAfterTrade(teamBRoster, teamBPlayers, teamAPlayers)) {
+        // AI positional depth protection (enforced for Manual & Shop, skipped for Target Inquiry per BM15)
+        if (origin != TradeOrigin.TARGET_INQUIRY && !hasPositionalDepthAfterTrade(teamBRoster, teamBPlayers, teamAPlayers)) {
             return TradeEvaluationResult(
                 false,
                 "${teamB.name} declined: Trading those player(s) would leave insufficient positional depth.",
@@ -189,18 +243,26 @@ object TradeEvaluationEngine {
             )
         }
 
-        // Value comparison (authentic BM15: AI requires at least +3% value surplus)
+        // Value comparison (authentic BM15 signed 3% surplus rule)
         val valueA = teamAPlayers.sumOf { it.marketValue } + teamADraftPicks.sumOf { pickMarketValue(it) }
         val valueB = teamBPlayers.sumOf { it.marketValue } + teamBDraftPicks.sumOf { pickMarketValue(it) }
 
-        val requiredMinA = if (valueB > 0.0) valueB * 1.03 else 0.0
-        val isAccepted = valueA >= requiredMinA
+        val (isAccepted, requiredMinA) = if (origin == TradeOrigin.SHOP_OFFER) {
+            val maxAllowedB = valueA - (0.03 * valueA)
+            val req = if (valueB != 0.0) valueB / 0.97 else 0.0
+            (valueB <= maxAllowedB + 1e-6) to req
+        } else {
+            val req = valueB + (0.03 * valueB)
+            (valueA >= req - 1e-6) to req
+        }
 
-        val ratio = if (valueB > 0) valueA / valueB else 1.0
         val reason = if (isAccepted) {
             "Trade accepted by ${teamB.name} front office!"
-        } else {
+        } else if (valueB > 0.0) {
+            val ratio = valueA / valueB
             "${teamB.name} declined: Offered value (${String.format("%.1f", valueA)}) is below their minimum demand (${String.format("%.1f", requiredMinA)}, ${(ratio * 100).toInt()}%)."
+        } else {
+            "${teamB.name} declined: Offered value (${String.format("%.1f", valueA)}) is below their minimum demand (${String.format("%.1f", requiredMinA)})."
         }
 
         return TradeEvaluationResult(
@@ -215,7 +277,8 @@ object TradeEvaluationEngine {
 
     /**
      * Feature 2: Shop My Assets (League-Wide Bids / Asset Shopping)
-     * Finds competitive offers from CPU teams across the league using BM15 3%-12% surplus window.
+     * Searches 1/2/3 mixed player + draft pick packages across all CPU teams using BM15 3%-12% (min 7) window,
+     * then interleaves teams round-robin in randomized order so every interested team and varied combos are reachable.
      */
     fun findTradeOffersForAssets(
         userTeam: Team,
@@ -225,112 +288,112 @@ object TradeEvaluationEngine {
         cpuTeams: List<Team>,
         cpuRosters: Map<Long, List<Player>>,
         cpuPicks: Map<Long, List<DraftPick>>,
-        currentMatchday: Int = 1
+        currentMatchday: Int = 1,
+        random: Random = Random.Default
     ): List<CpuTradeBid> {
+        if (offeredPlayers.isEmpty() && offeredPicks.isEmpty()) return emptyList()
+
         val userOutSalary = offeredPlayers.sumOf { it.salary }
         val userOutVal = offeredPlayers.sumOf { it.marketValue } + offeredPicks.sumOf { pickMarketValue(it) }
         val userCurrSalary = userRoster.sumOf { it.salary }
         val minRoster = minRosterSizeForDay(currentMatchday)
 
-        if (userOutVal <= 0.0) return emptyList()
-
-        val v1 = 0.03 * userOutVal
-        val v2 = maxOf(0.12 * userOutVal, v1 + 7.0)
+        val (v1, v2) = calculateValueWindow(userOutVal)
         val minOfferVal = userOutVal - v2
         val maxOfferVal = userOutVal - v1
 
-        val bids = mutableListOf<CpuTradeBid>()
+        val teamQueues = mutableListOf<MutableList<CpuTradeBid>>()
 
         for (cpuTeam in cpuTeams) {
             val cRoster = cpuRosters[cpuTeam.id] ?: continue
             val cPicks = cpuPicks[cpuTeam.id] ?: emptyList()
             val cCurrSalary = cRoster.sumOf { it.salary }
 
-            val validCombos = mutableListOf<CpuTradeBid>()
+            val eligiblePlayers = cRoster.filter { p ->
+                hasPositionalDepthAfterTrade(cRoster, listOf(p), offeredPlayers)
+            }
+            val assets = (eligiblePlayers.map { CandidateAsset.PlayerItem(it) } +
+                cPicks.map { CandidateAsset.PickItem(it) }).sortedBy { it.marketValue }
 
-            // 1. Single player offers from CPU
-            for (p in cRoster) {
-                if (p.overallRating >= 88 && userOutVal < 60.0) continue
+            val teamBids = mutableListOf<CpuTradeBid>()
 
-                val pickOptions = listOf(null) + cPicks
-                for (pick in pickOptions) {
-                    val comboPlayers = listOf(p)
-                    val comboPicks = listOfNotNull(pick)
+            fun tryBuildBid(combo: List<CandidateAsset>): CpuTradeBid? {
+                val comboVal = combo.sumOf { it.marketValue }
+                if (comboVal <= minOfferVal || comboVal >= maxOfferVal) return null
 
-                    if (!hasPositionalDepthAfterTrade(cRoster, comboPlayers, offeredPlayers)) continue
+                val comboPlayerCount = combo.sumOf { it.playerCount }
+                val newUSize = userRoster.size - offeredPlayers.size + comboPlayerCount
+                val newCSize = cRoster.size - comboPlayerCount + offeredPlayers.size
+                if (newUSize !in minRoster..20 || newCSize !in minRoster..20) return null
 
-                    val cOutSal = comboPlayers.sumOf { it.salary }
-                    val cOutVal = comboPlayers.sumOf { it.marketValue } + comboPicks.sumOf { pickMarketValue(it) }
+                val comboSal = combo.sumOf { it.salary }
+                if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, userOutSalary, comboSal)) return null
+                if (!isSalaryCapValid(cpuTeam.salaryCap, cCurrSalary, comboSal, userOutSalary)) return null
 
-                    val newUSize = userRoster.size - offeredPlayers.size + comboPlayers.size
-                    val newCSize = cRoster.size - comboPlayers.size + offeredPlayers.size
-                    if (newUSize !in minRoster..20 || newCSize !in minRoster..20) continue
-
-                    if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, userOutSalary, cOutSal)) continue
-                    if (!isSalaryCapValid(cpuTeam.salaryCap, cCurrSalary, cOutSal, userOutSalary)) continue
-
-                    if (cOutVal in minOfferVal..maxOfferVal) {
-                        validCombos.add(
-                            CpuTradeBid(
-                                partnerTeam = cpuTeam,
-                                offeredPlayers = comboPlayers,
-                                offeredDraftPicks = comboPicks,
-                                valueOffered = cOutVal,
-                                salaryNetChange = cOutSal - userOutSalary,
-                                summaryNote = "${cpuTeam.name} offers ${comboPlayers.joinToString { it.shortName }}" +
-                                        if (comboPicks.isNotEmpty()) " + Round ${comboPicks[0].round} Pick" else ""
-                            )
-                        )
-                    }
+                val comboPlayers = combo.filterIsInstance<CandidateAsset.PlayerItem>().map { it.player }
+                if (comboPlayers.size > 1 && !hasPositionalDepthAfterTrade(cRoster, comboPlayers, offeredPlayers)) {
+                    return null
                 }
+
+                val comboPicks = combo.filterIsInstance<CandidateAsset.PickItem>().map { it.pick }
+                return CpuTradeBid(
+                    partnerTeam = cpuTeam,
+                    offeredPlayers = comboPlayers,
+                    offeredDraftPicks = comboPicks,
+                    valueOffered = comboVal,
+                    salaryNetChange = comboSal - userOutSalary,
+                    summaryNote = "${cpuTeam.name} offers ${formatAssetSummary(comboPlayers, comboPicks)}"
+                )
             }
 
-            // 2. 2-player offers from CPU if no single player matches
-            if (validCombos.isEmpty() && cRoster.size >= 14) {
-                val nonStars = cRoster.filter { it.overallRating < 86 }
-                for (i in nonStars.indices) {
-                    for (j in (i + 1) until minOf(i + 5, nonStars.size)) {
-                        val comboPlayers = listOf(nonStars[i], nonStars[j])
-                        if (!hasPositionalDepthAfterTrade(cRoster, comboPlayers, offeredPlayers)) continue
-
-                        val cOutSal = comboPlayers.sumOf { it.salary }
-                        val cOutVal = comboPlayers.sumOf { it.marketValue }
-
-                        val newUSize = userRoster.size - offeredPlayers.size + comboPlayers.size
-                        val newCSize = cRoster.size - comboPlayers.size + offeredPlayers.size
-                        if (newUSize !in minRoster..20 || newCSize !in minRoster..20) continue
-
-                        if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, userOutSalary, cOutSal)) continue
-                        if (!isSalaryCapValid(cpuTeam.salaryCap, cCurrSalary, cOutSal, userOutSalary)) continue
-
-                        if (cOutVal in minOfferVal..maxOfferVal) {
-                            validCombos.add(
-                                CpuTradeBid(
-                                    partnerTeam = cpuTeam,
-                                    offeredPlayers = comboPlayers,
-                                    offeredDraftPicks = emptyList(),
-                                    valueOffered = cOutVal,
-                                    salaryNetChange = cOutSal - userOutSalary,
-                                    summaryNote = "${cpuTeam.name} offers 2 players: ${comboPlayers.joinToString { it.shortName }}"
-                                )
-                            )
+            for (i in assets.indices) {
+                val a1 = assets[i]
+                val bid1 = tryBuildBid(listOf(a1))
+                if (bid1 != null) {
+                    teamBids.add(bid1)
+                    continue
+                }
+                for (j in (i + 1) until assets.size) {
+                    val a2 = assets[j]
+                    val bid2 = tryBuildBid(listOf(a1, a2))
+                    if (bid2 != null) {
+                        teamBids.add(bid2)
+                        continue
+                    }
+                    for (k in (j + 1) until assets.size) {
+                        val a3 = assets[k]
+                        val bid3 = tryBuildBid(listOf(a1, a2, a3))
+                        if (bid3 != null) {
+                            teamBids.add(bid3)
+                            break
                         }
                     }
                 }
             }
 
-            if (validCombos.isNotEmpty()) {
-                val best = validCombos.maxByOrNull { it.valueOffered }
-                if (best != null) bids.add(best)
+            if (teamBids.isNotEmpty()) {
+                val capped = teamBids.shuffled(random).take(MAX_SHOP_BIDS_PER_TEAM).toMutableList()
+                teamQueues.add(capped)
             }
         }
 
-        return bids.sortedByDescending { it.valueOffered }
+        val interleaved = mutableListOf<CpuTradeBid>()
+        while (teamQueues.isNotEmpty()) {
+            teamQueues.shuffle(random)
+            val iter = teamQueues.iterator()
+            while (iter.hasNext()) {
+                val q = iter.next()
+                interleaved.add(q.removeAt(0))
+                if (q.isEmpty()) iter.remove()
+            }
+        }
+
+        return interleaved
     }
 
     /**
      * Feature 3: Target Asset Inquiry (Inquire Target Team Counter-Offer)
-     * Ask what the target CPU team demands from user's roster & picks using BM15 3%-12% surplus window.
+     * Collects all valid 1/2/3 mixed player + draft pick demand packages from user's assets using BM15 3%-12% (min 7) window.
      */
     fun generateCpuDemandForTargetAssets(
         userTeam: Team,
@@ -340,93 +403,95 @@ object TradeEvaluationEngine {
         targetPlayers: List<Player>,
         targetPicks: List<DraftPick>,
         targetRoster: List<Player>,
-        currentMatchday: Int = 1
+        currentMatchday: Int = 1,
+        random: Random = Random.Default
     ): CpuTargetInquiryResult {
+        if (targetPlayers.isEmpty() && targetPicks.isEmpty()) {
+            return CpuTargetInquiryResult(
+                isPossible = false,
+                targetTeam = targetTeam,
+                demandedPlayers = emptyList(),
+                demandedDraftPicks = emptyList(),
+                message = "Please select target player(s) or pick(s).",
+                demandOptions = emptyList()
+            )
+        }
+
         val targetOutSalary = targetPlayers.sumOf { it.salary }
         val targetOutVal = targetPlayers.sumOf { it.marketValue } + targetPicks.sumOf { pickMarketValue(it) }
         val targetCurrSalary = targetRoster.sumOf { it.salary }
         val userCurrSalary = userRoster.sumOf { it.salary }
         val minRoster = minRosterSizeForDay(currentMatchday)
 
-        if (targetOutVal <= 0.0) {
-            return CpuTargetInquiryResult(false, targetTeam, emptyList(), emptyList(), "Please select target player(s) or pick(s).")
-        }
-
-        val v1 = 0.03 * targetOutVal
-        val v2 = maxOf(0.12 * targetOutVal, v1 + 7.0)
+        val (v1, v2) = calculateValueWindow(targetOutVal)
         val minDemandVal = targetOutVal + v1
         val maxDemandVal = targetOutVal + v2
 
-        val candidates = mutableListOf<Pair<List<Player>, List<DraftPick>>>()
+        val assets = (userRoster.map { CandidateAsset.PlayerItem(it) } +
+            userPicks.map { CandidateAsset.PickItem(it) }).sortedBy { it.marketValue }
 
-        // 1. Check single player + pick combos from User
-        for (p in userRoster) {
-            val pickOptions = listOf(null) + userPicks
-            for (pick in pickOptions) {
-                val comboPlayers = listOf(p)
-                val comboPicks = listOfNotNull(pick)
+        val candidates = mutableListOf<CpuTargetDemand>()
 
-                if (!hasPositionalDepthAfterTrade(targetRoster, targetPlayers, comboPlayers)) continue
+        fun tryBuildDemand(combo: List<CandidateAsset>): CpuTargetDemand? {
+            val comboVal = combo.sumOf { it.marketValue }
+            if (comboVal <= minDemandVal || comboVal >= maxDemandVal) return null
 
-                val uOutSal = comboPlayers.sumOf { it.salary }
-                val uOutVal = comboPlayers.sumOf { it.marketValue } + comboPicks.sumOf { pickMarketValue(it) }
+            val comboPlayerCount = combo.sumOf { it.playerCount }
+            val newUSize = userRoster.size - comboPlayerCount + targetPlayers.size
+            val newTSize = targetRoster.size - targetPlayers.size + comboPlayerCount
+            if (newUSize !in minRoster..20 || newTSize !in minRoster..20) return null
 
-                val newUSize = userRoster.size - comboPlayers.size + targetPlayers.size
-                val newTSize = targetRoster.size - targetPlayers.size + comboPlayers.size
-                if (newUSize !in minRoster..20 || newTSize !in minRoster..20) continue
+            val comboSal = combo.sumOf { it.salary }
+            if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, comboSal, targetOutSalary)) return null
+            if (!isSalaryCapValid(targetTeam.salaryCap, targetCurrSalary, targetOutSalary, comboSal)) return null
 
-                if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, uOutSal, targetOutSalary)) continue
-                if (!isSalaryCapValid(targetTeam.salaryCap, targetCurrSalary, targetOutSalary, uOutSal)) continue
-
-                if (uOutVal in minDemandVal..maxDemandVal) {
-                    candidates.add(comboPlayers to comboPicks)
-                }
-            }
+            val comboPlayers = combo.filterIsInstance<CandidateAsset.PlayerItem>().map { it.player }
+            val comboPicks = combo.filterIsInstance<CandidateAsset.PickItem>().map { it.pick }
+            return CpuTargetDemand(
+                demandedPlayers = comboPlayers,
+                demandedDraftPicks = comboPicks,
+                valueDemanded = comboVal,
+                salaryNetChange = targetOutSalary - comboSal,
+                summaryNote = formatAssetSummary(comboPlayers, comboPicks, useFullName = true)
+            )
         }
 
-        // 2. Check 2-player combos from User if needed
-        if (candidates.isEmpty() && userRoster.size >= 14) {
-            for (i in userRoster.indices) {
-                for (j in (i + 1) until minOf(i + 6, userRoster.size)) {
-                    val comboPlayers = listOf(userRoster[i], userRoster[j])
-                    if (!hasPositionalDepthAfterTrade(targetRoster, targetPlayers, comboPlayers)) continue
-
-                    val pickOptions = listOf(null) + userPicks
-                    for (pick in pickOptions) {
-                        val comboPicks = listOfNotNull(pick)
-                        val uOutSal = comboPlayers.sumOf { it.salary }
-                        val uOutVal = comboPlayers.sumOf { it.marketValue } + comboPicks.sumOf { pickMarketValue(it) }
-
-                        val newUSize = userRoster.size - comboPlayers.size + targetPlayers.size
-                        val newTSize = targetRoster.size - targetPlayers.size + comboPlayers.size
-                        if (newUSize !in minRoster..20 || newTSize !in minRoster..20) continue
-
-                        if (!isSalaryCapValid(userTeam.salaryCap, userCurrSalary, uOutSal, targetOutSalary)) continue
-                        if (!isSalaryCapValid(targetTeam.salaryCap, targetCurrSalary, targetOutSalary, uOutSal)) continue
-
-                        if (uOutVal in minDemandVal..maxDemandVal) {
-                            candidates.add(comboPlayers to comboPicks)
-                        }
+        for (i in assets.indices) {
+            val a1 = assets[i]
+            val d1 = tryBuildDemand(listOf(a1))
+            if (d1 != null) {
+                candidates.add(d1)
+                continue
+            }
+            for (j in (i + 1) until assets.size) {
+                val a2 = assets[j]
+                val d2 = tryBuildDemand(listOf(a1, a2))
+                if (d2 != null) {
+                    candidates.add(d2)
+                    continue
+                }
+                for (k in (j + 1) until assets.size) {
+                    val a3 = assets[k]
+                    val d3 = tryBuildDemand(listOf(a1, a2, a3))
+                    if (d3 != null) {
+                        candidates.add(d3)
+                        break
                     }
                 }
             }
         }
 
         if (candidates.isNotEmpty()) {
-            val best = candidates.minByOrNull { (pList, pkList) ->
-                val valSum = pList.sumOf { it.marketValue } + pkList.sumOf { pickMarketValue(it) }
-                abs(valSum - minDemandVal)
-            }!!
-            val (demandedPlayers, demandedPicks) = best
-            val requestedNames = targetPlayers.joinToString { it.shortName }
-            val demandNames = demandedPlayers.joinToString { it.name } + if (demandedPicks.isNotEmpty()) " + Round ${demandedPicks[0].round} Pick" else ""
-
+            val shuffled = candidates.shuffled(random).take(MAX_INQUIRY_DEMANDS)
+            val first = shuffled.first()
+            val requestedNames = formatAssetSummary(targetPlayers, targetPicks)
             return CpuTargetInquiryResult(
                 isPossible = true,
                 targetTeam = targetTeam,
-                demandedPlayers = demandedPlayers,
-                demandedDraftPicks = demandedPicks,
-                message = "${targetTeam.name} front office agrees to part with $requestedNames in exchange for:\n\n$demandNames"
+                demandedPlayers = first.demandedPlayers,
+                demandedDraftPicks = first.demandedDraftPicks,
+                message = "${targetTeam.name} front office agrees to part with $requestedNames in exchange for:\n\n${first.summaryNote}",
+                demandOptions = shuffled
             )
         } else {
             return CpuTargetInquiryResult(
@@ -434,7 +499,8 @@ object TradeEvaluationEngine {
                 targetTeam = targetTeam,
                 demandedPlayers = emptyList(),
                 demandedDraftPicks = emptyList(),
-                message = "${targetTeam.name} considers the requested asset(s) untouchable. None of your available packages meet their valuation, positional depth, or salary constraints."
+                message = "${targetTeam.name} considers the requested asset(s) untouchable. None of your available packages meet their valuation or salary constraints.",
+                demandOptions = emptyList()
             )
         }
     }

@@ -290,7 +290,10 @@ object MatchSimulationEngine {
 
         val finalBoxScores = boxScores.values.map { it.build() }
         val allSimulatedPlayers = (localRotation + visitorRotation).distinctBy { it.id }
-        val bestPerResult = finalBoxScores.maxByOrNull { it.per }
+        val winningBoxScores = finalBoxScores.filter { it.teamId == winnerTeamId }
+        val bestPerResult = winningBoxScores.filter { it.minutesPlayed >= 24 }.maxByOrNull { it.per }
+            ?: winningBoxScores.maxByOrNull { it.per }
+            ?: finalBoxScores.maxByOrNull { it.per }
         val mvpPlayer = allSimulatedPlayers.find { it.id == bestPerResult?.playerId }
 
         val newsItems = mutableListOf<NewsItem>()

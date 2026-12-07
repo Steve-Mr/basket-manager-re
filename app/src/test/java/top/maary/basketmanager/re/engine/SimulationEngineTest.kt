@@ -829,4 +829,67 @@ class SimulationEngineTest {
         // 3. Dynamic assist scaling
         assertTrue(LineupSynergyEngine.dynamicAssistBonusPercent(93) > LineupSynergyEngine.dynamicAssistBonusPercent(65))
     }
+
+    @Test
+    fun testPostMatchMvpAlwaysFromWinningTeam() {
+        val localTeam = Team(id = 1, name = "LAL", conference = Conference.WEST, division = Division.W3_PACIFIC, salaryCap = 85_000_000)
+        val visitorTeam = Team(id = 2, name = "BOS", conference = Conference.EAST, division = Division.E1_ATLANTIC, salaryCap = 80_000_000)
+
+        fun mkRoster(teamId: Long, skill: Int) = (1..12).map { i ->
+            Player(
+                id = teamId * 100 + i,
+                gameId = 1,
+                teamId = teamId,
+                name = "P${teamId}_$i",
+                age = 25,
+                potential = 7,
+                yearsContract = 2,
+                salary = 5_000_000,
+                positionFirst = Position.fromId(((i - 1) % 5) + 1),
+                skillPhysique = skill,
+                skillBlock = skill,
+                skillSteal = skill,
+                skillRebound = skill,
+                skillPass = skill,
+                skillShotInterior = skill,
+                skillShotExterior = skill,
+                skillShotFree = skill
+            )
+        }
+
+        val localPlayers = mkRoster(1, 80)
+        val visitorPlayers = mkRoster(2, 78)
+        val localTactic = LineupOptimizer.optimizeLineup(localPlayers, Tactic(gameId = 1, teamId = 1))
+        val visitorTactic = LineupOptimizer.optimizeLineup(visitorPlayers, Tactic(gameId = 1, teamId = 2))
+
+        for (day in 1..5) {
+            val match = Match(id = day.toLong(), gameId = 1, matchday = day, teamLocalId = 1, teamVisitorId = 2)
+            val result = MatchSimulationEngine.simulateMatch(
+                match = match,
+                localTeam = localTeam,
+                visitorTeam = visitorTeam,
+                localPlayers = localPlayers,
+                visitorPlayers = visitorPlayers,
+                localTactic = localTactic,
+                visitorTactic = visitorTactic,
+                isPlayoffs = false,
+                userTeamId = 1
+            )
+            assertNotNull(result.mvpPlayer)
+            assertEquals("MVP must belong to winning team", result.match.winnerTeamId, result.mvpPlayer?.teamId)
+        }
+    }
+
+    @Test
+    fun testPreSeasonDraftProspectAgingToDraftRange() {
+        val previewProspects = DraftEngine.generateDraftProspects(gameId = 1, count = 90, isPreSeasonPreview = true)
+        assertEquals(90, previewProspects.size)
+        assertTrue("Pre-season prospects must be 17..20", previewProspects.all { it.age in 17..20 })
+
+        val (active, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(previewProspects)
+        assertTrue("No pre-draft prospect should retire on Day 226", retired.isEmpty())
+        assertEquals(90, active.size)
+        assertTrue("After Day 226 aging, draft prospects must be 18..21", active.all { it.age in 18..21 })
+        assertTrue("Pre-draft prospects keep 0 yearsExperience", active.all { it.yearsExperience == 0 })
+    }
 }
