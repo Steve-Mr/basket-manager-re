@@ -15,7 +15,10 @@ data class DailyEvolutionResult(
 
 object PlayerDevelopmentEngine {
 
-    fun evolveDailyPlayerState(player: Player): DailyEvolutionResult {
+    fun evolveDailyPlayerState(
+        player: Player,
+        random: Random = Random.Default
+    ): DailyEvolutionResult {
         var newInjury = player.stateInjury
         var newForm = player.stateForm
         var newEnergy = player.stateEnergy
@@ -23,13 +26,13 @@ object PlayerDevelopmentEngine {
 
         if (newInjury > 0) {
             newInjury--
-            newForm = (newForm - Random.nextInt(0, 4)).coerceIn(30, 99)
+            newForm = (newForm - random.nextInt(0, 4)).coerceIn(30, 99)
             if (newInjury == 0) {
                 recovered = true
             }
         } else {
-            newForm = (newForm + Random.nextInt(-17, 16) + ((100 - newForm) / 20)).coerceIn(30, 99)
-            newEnergy = (newEnergy + Random.nextInt(-3, 9) + ((100 - newEnergy) / 20)).coerceIn(20, 99)
+            newForm = (newForm + random.nextInt(-17, 16) + ((100 - newForm) / 20)).coerceIn(30, 99)
+            newEnergy = (newEnergy + random.nextInt(-3, 9) + ((100 - newEnergy) / 20)).coerceIn(20, 99)
         }
 
         return DailyEvolutionResult(
@@ -46,7 +49,8 @@ object PlayerDevelopmentEngine {
         player: Player,
         recentResults: List<MatchResult>,
         currentMatchday: Int,
-        userTeamId: Long
+        userTeamId: Long,
+        random: Random = Random.Default
     ): DevelopmentReport {
         val oldPotential = player.potential
         val oldRating = player.overallRating.toInt()
@@ -59,8 +63,8 @@ object PlayerDevelopmentEngine {
             player.potential <= 4 && player.age < 30 -> 0
             player.potential <= 6 && player.age < 30 -> 1
             player.potential <= 8 && player.age < 30 -> 2
-            player.potential <= 9 && player.age < 30 -> 4
-            player.potential <= 10 && player.age < 30 -> 5
+            player.potential <= 9 && player.age < 30 -> 3
+            player.potential <= 10 && player.age < 30 -> 4
             else -> 3 // Age >= 30 defaults to 3 loops in BM15
         }
 
@@ -70,19 +74,27 @@ object PlayerDevelopmentEngine {
         var curPlayer = player
 
         for (i in 0 until loops) {
-            val randomPot = Random.nextInt(1, 11)
+            val randomPot = random.nextInt(1, 11)
             if (curPlayer.age < 30 || randomPot < curPlayer.potential - 4) {
                 val minVal = (curPlayer.potential * (30 - curPlayer.age)) + minutesAvg
                 val maxVal = 150
                 val randVal = if (minVal >= maxVal) {
                     minVal
                 } else {
-                    Random.nextInt(minVal, maxVal + 1)
+                    random.nextInt(minVal, maxVal + 1)
                 }
 
                 val devRoll = perAvg.toInt() + randVal
-                if (devRoll > 138 && (Random.nextInt(1, 11) >= 6 || curPlayer.overallRating < 76.0)) {
-                    curPlayer = applySkillChange(curPlayer, isIncrement = true)
+                val growthChancePct = when {
+                    curPlayer.overallRating < 75 -> 75
+                    curPlayer.overallRating < 80 -> 45
+                    curPlayer.overallRating < 84 -> 28
+                    curPlayer.overallRating < 87 -> 22
+                    curPlayer.overallRating < 90 -> 15
+                    else -> 4
+                }
+                if (devRoll > 138 && random.nextInt(100) < growthChancePct) {
+                    curPlayer = applySkillChange(curPlayer, isIncrement = true, random = random)
                 }
             } else if (curPlayer.age > 30) {
                 val declineMin = curPlayer.potential + minutesAvg
@@ -90,23 +102,28 @@ object PlayerDevelopmentEngine {
                 val declineRoll = if (declineMin >= declineMax) {
                     declineMin
                 } else {
-                    Random.nextInt(declineMin, declineMax + 1)
+                    random.nextInt(declineMin, declineMax + 1)
                 }
-                if (declineRoll < 55) {
-                    curPlayer = applySkillChange(curPlayer, isIncrement = false)
+                val declineThreshold = when {
+                    curPlayer.age <= 33 -> 55
+                    curPlayer.age <= 36 -> 72
+                    else -> 90
+                }
+                if (declineRoll < declineThreshold) {
+                    curPlayer = applySkillChange(curPlayer, isIncrement = false, random = random)
                 }
             }
         }
 
         // Potential fluctuation (1 / 200 chance)
-        if (Random.nextInt(1, 201) == 1) {
-            val potChange = Random.nextInt(-1, 2)
+        if (random.nextInt(1, 201) == 1) {
+            val potChange = random.nextInt(-1, 2)
             curPlayer = curPlayer.copy(potential = (curPlayer.potential + potChange).coerceIn(1, 10))
         }
 
         // Heavy injury & low energy regression
-        if (curPlayer.stateInjury > 100 || Random.nextInt(1, (curPlayer.skillPhysique + curPlayer.stateEnergy).coerceAtLeast(2)) < 2) {
-            curPlayer = applySkillChange(curPlayer, isIncrement = false)
+        if (curPlayer.stateInjury > 100 || random.nextInt(1, (curPlayer.skillPhysique + curPlayer.stateEnergy).coerceAtLeast(2)) < 2) {
+            curPlayer = applySkillChange(curPlayer, isIncrement = false, random = random)
         }
 
         val news = mutableListOf<NewsItem>()
@@ -153,12 +170,12 @@ object PlayerDevelopmentEngine {
         return DevelopmentReport(curPlayer, news)
     }
 
-    private fun applySkillChange(player: Player, isIncrement: Boolean): Player {
+    private fun applySkillChange(player: Player, isIncrement: Boolean, random: Random): Player {
         val posId = player.positionFirst.id
         // In BM15: weights are getBaseOfPosition(posId, skillType) + 15
         val weights = (1..8).map { skillType -> Player.getBaseOfPosition(posId, skillType) + 15 }
         val total = weights.sum()
-        var roll = Random.nextInt(total) + 1
+        var roll = random.nextInt(total) + 1
         var chosenSkill = 1
         for (i in weights.indices) {
             roll -= weights[i]
@@ -183,14 +200,23 @@ object PlayerDevelopmentEngine {
         }
     }
 
-    fun handleSeasonRetirements(players: List<Player>): Pair<List<Player>, List<Player>> {
+    fun handleSeasonRetirements(
+        players: List<Player>,
+        random: Random = Random.Default
+    ): Pair<List<Player>, List<Player>> {
         val active = mutableListOf<Player>()
         val retired = mutableListOf<Player>()
-        val totalPlayers = players.size
+        val nonProspectCount = players.count { it.playerStatus != PlayerStatus.DRAFT_PROSPECT }
+        val overloadOvrCutoff = when {
+            nonProspectCount >= 660 -> 76
+            nonProspectCount >= 620 -> 73
+            nonProspectCount > 590 -> 70
+            else -> 0
+        }
         val overloadProb = when {
-            totalPlayers >= 750 -> 80
-            totalPlayers >= 700 -> 65
-            totalPlayers > 650 -> 50
+            nonProspectCount >= 660 -> 75
+            nonProspectCount >= 620 -> 55
+            nonProspectCount > 590 -> 35
             else -> 0
         }
 
@@ -202,7 +228,7 @@ object PlayerDevelopmentEngine {
                     player.copy(
                         age = player.age + 1,
                         stateEnergy = 99,
-                        stateForm = Random.nextInt(40, 70),
+                        stateForm = random.nextInt(40, 70),
                         stateInjury = 0,
                         playerStatus = PlayerStatus.DRAFT_PROSPECT,
                         draftClassSeason = player.draftClassSeason
@@ -220,37 +246,46 @@ object PlayerDevelopmentEngine {
                 age < 33 -> false
                 age in 33..36 -> {
                     if (contract > 0 && ovr >= 70) false
-                    else if (ovr < 65) Random.nextInt(100) < 30
+                    else if (ovr < 65) random.nextInt(100) < 30
                     else false
                 }
                 age in 37..39 -> {
                     when {
-                        ovr >= 82 -> Random.nextInt(100) < 10 // Active elite superstar (e.g. LeBron tier)
-                        ovr >= 74 -> if (contract > 0) false else Random.nextInt(100) < 25
-                        ovr >= 65 -> Random.nextInt(100) < 50
-                        else -> Random.nextInt(100) < 80
+                        ovr >= 82 -> random.nextInt(100) < 10 // Active elite superstar (e.g. LeBron tier)
+                        ovr >= 74 -> if (contract > 0) false else random.nextInt(100) < 25
+                        ovr >= 65 -> random.nextInt(100) < 50
+                        else -> random.nextInt(100) < 80
                     }
                 }
                 else -> { // age >= 40 (NO HARD LIMIT! Capability, contract, and health driven)
                     when {
-                        ovr >= 82 -> Random.nextInt(100) < 15 // 40+ legends can keep playing!
-                        ovr >= 75 -> if (contract > 0) Random.nextInt(100) < 20 else Random.nextInt(100) < 45
-                        ovr >= 68 -> Random.nextInt(100) < 70
+                        ovr >= 82 -> random.nextInt(100) < 15 // 40+ legends can keep playing!
+                        ovr >= 75 -> if (contract > 0) random.nextInt(100) < 20 else random.nextInt(100) < 45
+                        ovr >= 68 -> random.nextInt(100) < 70
                         else -> true
                     }
                 }
             }
 
-            // League-size overload cleanup (matches BM15 extraProbabilityForFreeAgents when pool > 650)
-            val overloadRetire = !veteranRetire &&
+            // Uncontracted FA attrition & league-size overload cleanup (balances ~75 incoming rookies/year)
+            val faJourneymanRetire = !veteranRetire &&
+                player.teamId == null &&
+                contract == 0 &&
+                when {
+                    age >= 31 && ovr < 72 -> random.nextInt(100) < 50
+                    age >= 27 && ovr < 69 -> random.nextInt(100) < 35
+                    else -> false
+                }
+
+            val overloadRetire = !veteranRetire && !faJourneymanRetire &&
                 overloadProb > 0 &&
                 player.teamId == null &&
                 contract == 0 &&
-                age > 25 &&
-                ovr < 68 &&
-                Random.nextInt(100) < overloadProb
+                age >= 22 &&
+                ovr < overloadOvrCutoff &&
+                random.nextInt(100) < overloadProb
 
-            val shouldRetire = veteranRetire || overloadRetire
+            val shouldRetire = veteranRetire || faJourneymanRetire || overloadRetire
 
             if (shouldRetire) {
                 retired.add(player.copy(age = age, yearsContract = 0))
@@ -261,7 +296,7 @@ object PlayerDevelopmentEngine {
                         yearsContract = contract,
                         yearsExperience = player.yearsExperience + 1,
                         stateEnergy = 99,
-                        stateForm = Random.nextInt(40, 70),
+                        stateForm = random.nextInt(40, 70),
                         stateInjury = 0
                     )
                 )

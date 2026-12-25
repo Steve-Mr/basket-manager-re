@@ -43,13 +43,14 @@ object FreeAgencyEngine {
     fun calculateResolveMatchday(
         currentMatchday: Int,
         isRenewal: Boolean,
-        delayDays: Int? = null
+        delayDays: Int? = null,
+        random: Random = Random.Default
     ): Int {
         return when {
             isRenewal -> (currentMatchday + 1).coerceAtMost(229)
             currentMatchday >= 233 -> 234
             else -> {
-                val delay = (delayDays ?: Random.nextInt(1, 4)).coerceIn(1, 3)
+                val delay = (delayDays ?: random.nextInt(1, 4)).coerceIn(1, 3)
                 (currentMatchday + delay).coerceAtMost(234)
             }
         }
@@ -107,7 +108,8 @@ object FreeAgencyEngine {
         teams: List<Team>,
         rostersByTeamId: Map<Long, List<Player>>,
         existingOffers: List<PendingOffer>,
-        excludeTeamId: Long
+        excludeTeamId: Long,
+        random: Random = Random.Default
     ): List<PendingOffer> {
         if (player.overallRating < 72 || player.teamId != null) return emptyList()
         val expectedSalary = calculateExpectedSalary(player)
@@ -137,14 +139,14 @@ object FreeAgencyEngine {
             .take(2)
 
         return candidates.map { (team, capSpace, _) ->
-            val variance = Random.nextInt(95, 111)
+            val variance = random.nextInt(95, 111)
             val rawSalary = ((expectedSalary.toLong() * variance) / 100L).toInt()
             val maxAffordable = if (expectedSalary < MIN_SALARY_EXCEPTION) rawSalary else capSpace.coerceAtLeast(500_000)
             val offerSalary = ((minOf(rawSalary, maxAffordable) / 50_000) * 50_000).coerceAtLeast(500_000)
             val years = when {
-                player.age <= 25 -> Random.nextInt(2, 5)
-                player.age <= 30 -> Random.nextInt(1, 5)
-                else -> Random.nextInt(1, 3)
+                player.age <= 25 -> random.nextInt(2, 5)
+                player.age <= 30 -> random.nextInt(1, 5)
+                else -> random.nextInt(1, 3)
             }
             PendingOffer(
                 id = 0,
@@ -169,8 +171,9 @@ object FreeAgencyEngine {
         teamsById: Map<Long, Team>,
         rostersByTeamId: Map<Long, List<Player>>,
         userTeamId: Long,
+        random: Random = Random.Default,
         evaluateAcceptance: (Player, PendingOffer) -> Boolean = { p, o ->
-            ContractEngine.evaluateContractOffer(p, o.salary, o.years, o.isRenewal).first
+            ContractEngine.evaluateContractOffer(p, o.salary, o.years, o.isRenewal, random).first
         }
     ): OfferResolutionOutcome {
         val accepted = mutableListOf<PendingOffer>()
@@ -312,23 +315,24 @@ object FreeAgencyEngine {
     fun generateEmergencyReplacement(
         gameId: Long,
         teamId: Long,
-        position: Position
+        position: Position,
+        random: Random = Random.Default
     ): Player {
         val pos = if (position == Position.NONE) Position.SMALL_FORWARD else position
         fun genSkill(skillIdx: Int): Int {
             val base = DraftEngine.getRookieBaseSkill(pos.id, skillIdx)
-            return (base + 32 + Random.nextInt(-3, 7)).coerceIn(45, 72)
+            return (base + 32 + random.nextInt(-3, 7)).coerceIn(45, 72)
         }
         return Player(
             id = 0,
             gameId = gameId,
             teamId = teamId,
-            name = ProceduralNames.getRandomFullName(),
-            age = Random.nextInt(22, 30),
-            potential = Random.nextInt(3, 6),
+            name = ProceduralNames.getRandomFullName(random),
+            age = random.nextInt(22, 30),
+            potential = random.nextInt(3, 6),
             yearsContract = 1,
             salary = EMERGENCY_PLAYER_SALARY,
-            loyalty = Random.nextInt(2, 5),
+            loyalty = random.nextInt(2, 5),
             yearsExperience = 1,
             positionFirst = pos,
             positionSecond = Position.NONE,
@@ -352,7 +356,8 @@ object FreeAgencyEngine {
         teams: List<Team>,
         freeAgents: List<Player>,
         teamPlayersMap: Map<Long, List<Player>>,
-        userTeamId: Long
+        userTeamId: Long,
+        random: Random = Random.Default
     ): List<Pair<Player, Team>> {
         val signings = mutableListOf<Pair<Player, Team>>()
         val availableAgents = freeAgents.sortedByDescending { it.value }.toMutableList()
@@ -361,7 +366,7 @@ object FreeAgencyEngine {
 
         for (team in teams.filter { it.id != userTeamId }.sortedBy { it.name }) {
             val roster = (teamPlayersMap[team.id] ?: emptyList()).toMutableList()
-            val minTarget = Random.nextInt(14, 16)
+            val minTarget = random.nextInt(14, 16)
             val maxRoster = 18
 
             while (roster.size < maxRoster) {
@@ -393,14 +398,14 @@ object FreeAgencyEngine {
 
                 if (target != null) {
                     val baseSalary = calculateExpectedSalary(target)
-                    val variance = Random.nextInt(-15, 16)
+                    val variance = random.nextInt(-15, 16)
                     val salary = (((baseSalary + (baseSalary.toLong() * variance) / 100L).toInt() / 50_000) * 50_000)
                         .coerceAtLeast(EMERGENCY_PLAYER_SALARY)
                     val years = when {
-                        target.age <= 25 -> Random.nextInt(2, 5)
-                        target.age <= 30 -> Random.nextInt(1, 5)
-                        target.age <= 34 -> Random.nextInt(1, 4)
-                        else -> Random.nextInt(1, 3)
+                        target.age <= 25 -> random.nextInt(2, 5)
+                        target.age <= 30 -> random.nextInt(1, 5)
+                        target.age <= 34 -> random.nextInt(1, 4)
+                        else -> random.nextInt(1, 3)
                     }
                     val signedPlayer = target.copy(
                         teamId = team.id,
@@ -413,7 +418,7 @@ object FreeAgencyEngine {
                     roster.add(signedPlayer)
                     availableAgents.remove(target)
                 } else if (roster.size < MIN_CPU_ROSTER_FLOOR || (hasCriticalPositionalGap && roster.size < 14)) {
-                    val replacement = generateEmergencyReplacement(gameId, team.id, needPos)
+                    val replacement = generateEmergencyReplacement(gameId, team.id, needPos, random)
                     signings.add(replacement to team)
                     roster.add(replacement)
                 } else {

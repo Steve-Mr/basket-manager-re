@@ -7,7 +7,11 @@ import kotlin.random.Random
 
 object SeasonCalendarEngine {
 
-    fun generateSeasonSchedule(gameId: Long, teams: List<Team>): List<Match> {
+    fun generateSeasonSchedule(
+        gameId: Long,
+        teams: List<Team>,
+        random: Random? = null
+    ): List<Match> {
         val matches = mutableListOf<Match>()
         if (teams.size < 30) return matches
 
@@ -77,7 +81,7 @@ object SeasonCalendarEngine {
 
         // Total fixtures = 1230 games across 166 matchdays (~7-8 games per day)
         // Shuffle with seed to guarantee unique schedule per game session / season
-        val rng = Random(gameId * 7919 + System.currentTimeMillis())
+        val rng = random ?: Random(gameId * 7919 + System.currentTimeMillis())
         fixtures.shuffle(rng)
 
         val totalDays = 166

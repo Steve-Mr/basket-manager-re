@@ -12,7 +12,11 @@ data class ParsedRosterPlayer(
 
 object RosterParser {
 
-    fun parseRostersCsv(inputStream: InputStream, gameId: Long = 0): List<ParsedRosterPlayer> {
+    fun parseRostersCsv(
+        inputStream: InputStream,
+        gameId: Long = 0,
+        random: Random = Random.Default
+    ): List<ParsedRosterPlayer> {
         val list = mutableListOf<ParsedRosterPlayer>()
         val lines = inputStream.bufferedReader().readLines()
         if (lines.isEmpty()) return list
@@ -70,7 +74,7 @@ object RosterParser {
                     potential = potential,
                     yearsContract = yearsContract,
                     salary = salary,
-                    loyalty = Random.nextInt(1, 6),
+                    loyalty = random.nextInt(1, 6),
                     yearsExperience = experience,
                     positionFirst = pos1,
                     positionSecond = pos2,
@@ -83,7 +87,7 @@ object RosterParser {
                     skillShotExterior = shotExt,
                     skillShotFree = shotFre,
                     stateEnergy = 99,
-                    stateForm = Random.nextInt(45, 75),
+                    stateForm = random.nextInt(45, 75),
                     stateInjury = 0
                 )
                 list.add(ParsedRosterPlayer(player, teamCode))

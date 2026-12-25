@@ -62,7 +62,8 @@ object ContractEngine {
         player: Player,
         offeredSalary: Int,
         offeredYears: Int,
-        isHomeTeamRenewal: Boolean = true
+        isHomeTeamRenewal: Boolean = true,
+        random: Random = Random.Default
     ): Pair<Boolean, String> {
         val (marketBase, openMarket) = calculateMarketDemandSalary(player, isHomeTeamRenewal)
         val ratio = offeredSalary.toDouble() / marketBase.toDouble()
@@ -76,7 +77,7 @@ object ContractEngine {
             else -> 0
         }
 
-        val roll = Random.nextInt(0, 10)
+        val roll = random.nextInt(0, 10)
         val loyaltyPenalty = if (isExtension && player.loyalty <= 2) 1 else 0
         val threshold = (player.loyalty + tier - loyaltyPenalty).coerceIn(1, 9)
         val accepted = roll < threshold

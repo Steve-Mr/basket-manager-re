@@ -23,7 +23,8 @@ class RuleteEngine(
     private val boxScores: Map<Long, MatchResultBuilder>,
     private val localSlotPositions: Map<Long, Position> = emptyMap(),
     private val visitorSlotPositions: Map<Long, Position> = emptyMap(),
-    private val injuryMap: Map<Long, Int> = emptyMap()
+    private val injuryMap: Map<Long, Int> = emptyMap(),
+    private val random: Random = Random.Default
 ) {
 
     fun getRulete(skillIndex: Int, teamId: Long): Player? {
@@ -33,7 +34,7 @@ class RuleteEngine(
         val reserves = if (isLocal) localReserves else visitorReserves
 
         val benchImp = (6 - tactic.benchImportance).coerceIn(1, 5)
-        val pickTitulars = Random.nextInt(benchImp + 1) < benchImp
+        val pickTitulars = random.nextInt(benchImp + 1) < benchImp
 
         val primaryList = if (pickTitulars) titulars else reserves
         val secondaryList = if (pickTitulars) reserves else titulars
@@ -56,7 +57,7 @@ class RuleteEngine(
         val totalWeight = weights.sum()
         if (totalWeight <= 0) return null
 
-        var roll = Random.nextInt(totalWeight) + 1
+        var roll = random.nextInt(totalWeight) + 1
         for (i in candidates.indices) {
             roll -= weights[i]
             if (roll <= 0) return candidates[i]
