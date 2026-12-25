@@ -413,6 +413,7 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="offseason_phase_free_agency">Offseason: Free Agency</string>
     <string name="offseason_phase_kickoff">Offseason: Season Kickoff</string>
     <string name="bird_rights_note">Bird Rights (+20% Cap)</string>
+    <string name="err_renewal_exceeds_bird_cap">Offer exceeds your 120% Bird Rights cap room (only minimum contracts under $1.0M are allowed above the limit).</string>
     <string name="injured_days_short">Injured %1$sd</string>
     <string name="sore_short">Sore</string>
     <string name="empty_slot">Empty</string>

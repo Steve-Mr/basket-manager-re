@@ -878,6 +878,15 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
     }
 
     override suspend fun extendContract(playerId: Long, years: Int, salary: Int): Boolean = withContext(Dispatchers.IO) {
+        if (years <= 0 || salary < 0) return@withContext false
+        val player = getPlayer(playerId) ?: return@withContext false
+        val teamId = player.teamId ?: return@withContext false
+        val team = getTeam(teamId) ?: return@withContext false
+        val roster = getTeamPlayers(teamId)
+        val renewalCapAvailable = ContractEngine.calculateRenewalCapAvailable(team.salaryCap, roster, playerId)
+        if (!ContractEngine.canAffordRenewal(salary, renewalCapAvailable)) {
+            return@withContext false
+        }
         val db = dbHelper.writableDatabase
         val cv = ContentValues().apply {
             put("yearsContract", years)
@@ -989,47 +998,43 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         try {
             // 1. Daily Player State Evolution
             val allPlayers = getPlayers(gameId)
-            allPlayers.forEach { p ->
-                var newInjury = p.stateInjury
-                var newForm = p.stateForm
-                var newEnergy = p.stateEnergy
-
-                if (newInjury > 0) {
-                    newInjury--
-                    newForm = (newForm - Random.nextInt(0, 4)).coerceIn(30, 99)
-                    if (newInjury == 0 && p.teamId == game.userTeamId) {
-                        val recNews = NewsItem(
-                            gameId = gameId,
-                            matchday = currentDay,
-                            type = NewsType.RECOVERY,
-                            title = "Medical Clearance: ${p.shortName}",
-                            body = "${p.name} has fully recovered from injury and is cleared to play.",
-                            team1Id = p.teamId,
-                            playerId = p.id
-                        )
-                        insertNewsDirect(db, recNews.toEntity())
-                    }
-                } else {
-                    newForm = (newForm + Random.nextInt(-17, 16) + ((100 - newForm) / 20)).coerceIn(30, 99)
-                    newEnergy = (newEnergy + Random.nextInt(-3, 9) + ((100 - newEnergy) / 20)).coerceIn(20, 99)
+            val evolvedPlayers = allPlayers.map { p ->
+                val evo = PlayerDevelopmentEngine.evolveDailyPlayerState(p)
+                val updated = evo.updatedPlayer
+                if (evo.recoveredFromInjury && p.teamId == game.userTeamId) {
+                    val recNews = NewsItem(
+                        gameId = gameId,
+                        matchday = currentDay,
+                        type = NewsType.RECOVERY,
+                        title = "Medical Clearance: ${p.shortName}",
+                        body = "${p.name} has fully recovered from injury and is cleared to play.",
+                        team1Id = p.teamId,
+                        playerId = p.id
+                    )
+                    insertNewsDirect(db, recNews.toEntity())
                 }
-
-                if (newInjury != p.stateInjury || newForm != p.stateForm || newEnergy != p.stateEnergy) {
-                    db.execSQL("UPDATE ${DB.TABLE_PLAYER} SET stateInjury = ?, stateForm = ?, stateEnergy = ? WHERE id = ?", arrayOf(newInjury, newForm, newEnergy, p.id))
+                if (updated.stateInjury != p.stateInjury || updated.stateForm != p.stateForm || updated.stateEnergy != p.stateEnergy) {
+                    db.execSQL(
+                        "UPDATE ${DB.TABLE_PLAYER} SET stateInjury = ?, stateForm = ?, stateEnergy = ? WHERE id = ?",
+                        arrayOf(updated.stateInjury, updated.stateForm, updated.stateEnergy, p.id)
+                    )
                 }
+                updated
             }
 
-            // 2. Player Development Tick (Authentic 10-Day Window; skip un-drafted prospects)
-            val devCandidates = allPlayers.filter { p ->
-                val isProspect = p.teamId == null && p.yearsContract == 0 && p.yearsExperience == 0 && p.age <= 21
-                !isProspect && (p.id % 10) == (currentDay.toLong() % 10)
-            }
-            val statsMap = getAllPlayerStats(gameId)
-            devCandidates.forEach { p ->
-                val recentBoxScores = statsMap[p.id]?.filter { it.matchday > currentDay - 10 } ?: emptyList()
-                val devReport = PlayerDevelopmentEngine.developPlayerAuthentic(p, recentBoxScores, currentDay, game.userTeamId)
-                db.update(DB.TABLE_PLAYER, playerToContentValues(devReport.updatedPlayer.toEntity()), "id = ?", arrayOf(p.id.toString()))
-                devReport.generatedNews.forEach { n -> insertNewsDirect(db, n.toEntity()) }
+            // 2. Player Development Tick (Authentic 10-Day Window; regular season & playoffs only, skip un-drafted prospects)
+            if (currentDay < 226) {
+                val devCandidates = evolvedPlayers.filter { p ->
+                    val isProspect = p.teamId == null && p.yearsContract == 0 && p.yearsExperience == 0 && p.age <= 21
+                    !isProspect && (p.id % 10) == (currentDay.toLong() % 10)
+                }
+                val statsMap = getAllPlayerStats(gameId)
+                devCandidates.forEach { p ->
+                    val recentBoxScores = statsMap[p.id]?.filter { it.matchday > currentDay - 10 } ?: emptyList()
+                    val devReport = PlayerDevelopmentEngine.developPlayerAuthentic(p, recentBoxScores, currentDay, game.userTeamId)
+                    updatePlayerSkillsDirect(db, devReport.updatedPlayer)
+                    devReport.generatedNews.forEach { n -> insertNewsDirect(db, n.toEntity()) }
+                }
             }
 
             when {
@@ -1346,7 +1351,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                 // Season Finish: Retirements, Cap Adjustments, & CPU Renewals R1 (Matchday 226 -> 227)
                 currentDay == 226 -> {
                     val teamsMap = getTeams(gameId).associateBy { it.id }
-                    val (active, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(allPlayers)
+                    val (active, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(evolvedPlayers)
                     active.forEach { p ->
                         db.update(DB.TABLE_PLAYER, playerToContentValues(p.toEntity()), "id = ?", arrayOf(p.id.toString()))
                     }
@@ -1752,6 +1757,20 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                 pointsAllowed = pointsAllowed + $allowed
             WHERE gameId = $gameId AND teamId = $teamId
         """)
+    }
+
+    private fun updatePlayerSkillsDirect(db: android.database.sqlite.SQLiteDatabase, p: Player) {
+        val cv = ContentValues().apply {
+            put("skillPhysique", p.skillPhysique)
+            put("skillBlock", p.skillBlock)
+            put("skillSteal", p.skillSteal)
+            put("skillRebound", p.skillRebound)
+            put("skillPass", p.skillPass)
+            put("skillShotInterior", p.skillShotInterior)
+            put("skillShotExterior", p.skillShotExterior)
+            put("skillShotFree", p.skillShotFree)
+        }
+        db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(p.id.toString()))
     }
 
     private fun playerToContentValues(p: PlayerEntity): ContentValues = ContentValues().apply {

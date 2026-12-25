@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.ui.components.*
 import top.maary.basketmanager.re.ui.theme.RatingGreen
@@ -29,11 +30,11 @@ fun RenewalsScreen(
     val expiringPlayers = remember(userRoster) {
         userRoster.filter { it.yearsContract <= 1 }.sortedByDescending { it.overallRating }
     }
-    val committedSalary = remember(userRoster) {
-        userRoster.filter { it.yearsContract > 1 }.sumOf { it.salary }
-    }
     val baseCap = userTeam?.salaryCap ?: 70_000_000
-    val birdCapAvailable = (baseCap * 1.20).toInt() - committedSalary
+    val birdCapAvailable = remember(userRoster, baseCap) {
+        ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, -1L)
+    }
+    val insufficientBirdCapMsg = stringResource(R.string.err_renewal_exceeds_bird_cap)
 
     var negotiatingPlayer by remember { mutableStateOf<Player?>(null) }
     var feedbackDialog by remember { mutableStateOf<String?>(null) }
@@ -102,17 +103,20 @@ fun RenewalsScreen(
     }
 
     negotiatingPlayer?.let { player ->
+        val playerBirdCapAvailable = remember(userRoster, baseCap, player.id) {
+            ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, player.id)
+        }
         ContractNegotiationDialog(
             player = player,
             isHomeTeamRenewal = true,
-            capAvailable = birdCapAvailable,
+            capAvailable = playerBirdCapAvailable,
             onDismiss = { negotiatingPlayer = null },
             onConfirmOffer = { totalYears, salary, accepted, msg ->
                 negotiatingPlayer = null
                 if (accepted) {
                     // ContractNegotiationDialog already computes totalContractYears = player.yearsContract + selectedYears
-                    viewModel.extendContract(player.id, totalYears, salary) {
-                        feedbackDialog = msg
+                    viewModel.extendContract(player.id, totalYears, salary) { ok ->
+                        feedbackDialog = if (ok) msg else insufficientBirdCapMsg
                     }
                 } else {
                     feedbackDialog = msg

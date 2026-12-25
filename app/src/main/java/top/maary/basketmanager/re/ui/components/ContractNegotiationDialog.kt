@@ -74,11 +74,11 @@ fun ContractNegotiationDialog(
 
     fun formatMoney(a: Int) = if (a >= 1_000_000) "$${String.format("%.2f", a / 1_000_000.0)}M" else "$${a / 1_000}K"
 
-    val isMinContract = currentOfferedSalaryInt < 1_000_000
-    // In NBA & BM15 rules: Home team renewals/extensions have Bird Rights and CAN exceed the salary cap!
+    val isMinContract = currentOfferedSalaryInt < ContractEngine.MIN_CONTRACT_EXCEPTION
+    // Home team renewals/extensions respect the 120% Bird Rights cap room (or Minimum Exception < $1.0M).
     // Free Agency market signings must respect available cap room or use the Minimum Contract Exception (< $1.0M).
     val isAffordable = if (isHomeTeamRenewal) {
-        true
+        capAvailable == null || ContractEngine.canAffordRenewal(currentOfferedSalaryInt, capAvailable)
     } else {
         capAvailable == null || currentOfferedSalaryInt <= capAvailable || isMinContract
     }
@@ -132,7 +132,7 @@ fun ContractNegotiationDialog(
                             color = MaterialTheme.colorScheme.tertiaryContainer
                         ) {
                             Text(
-                                text = "🏠 Hometown Discount",
+                                text = "Hometown Discount",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -185,22 +185,34 @@ fun ContractNegotiationDialog(
 
                 // Cap Space, Bird Rights, and Minimum Exception Status
                 if (isHomeTeamRenewal) {
-                    if (capAvailable != null && currentOfferedSalaryInt > capAvailable) {
-                        Surface(shape = RoundedCornerShape(4.dp), color = RatingGreen.copy(alpha = 0.15f)) {
+                    if (capAvailable != null) {
+                        if (!isAffordable) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = RatingRed.copy(alpha = 0.15f)) {
+                                Text(
+                                    text = "Exceeds 120% Bird Rights Cap (${formatMoney(capAvailable)} available). Lower offer or use Minimum Exception (< $1.00M).",
+                                    color = RatingRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else if (currentOfferedSalaryInt > capAvailable && isMinContract) {
+                            Surface(shape = RoundedCornerShape(4.dp), color = RatingGreen.copy(alpha = 0.15f)) {
+                                Text(
+                                    text = "Minimum Contract Exception (< $1.00M): Allowed over 120% Bird Rights Cap",
+                                    color = RatingGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
                             Text(
-                                text = "Bird Rights (Hometown Exception): Allowed to re-sign own players over salary cap",
-                                color = RatingGreen,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                text = "Bird Rights Cap Room (120%): ${formatMoney(capAvailable)} available",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    } else if (capAvailable != null) {
-                        Text(
-                            text = "Team Cap Room: ${formatMoney(capAvailable)} available",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 } else {
                     // Free Agency Open Market signing checks

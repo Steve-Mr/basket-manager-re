@@ -6,6 +6,25 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 object ContractEngine {
+    const val MIN_CONTRACT_EXCEPTION = 1_000_000
+    const val BIRD_RIGHTS_CAP_MULTIPLIER = 1.20
+
+    fun calculateRenewalCapAvailable(
+        salaryCap: Int,
+        roster: List<Player>,
+        targetPlayerId: Long
+    ): Int {
+        val birdCap = (salaryCap * BIRD_RIGHTS_CAP_MULTIPLIER).toInt()
+        val otherCommitted = roster
+            .filter { it.id != targetPlayerId && it.yearsContract > 0 }
+            .sumOf { it.salary }
+        return birdCap - otherCommitted
+    }
+
+    fun canAffordRenewal(offeredSalary: Int, renewalCapAvailable: Int): Boolean {
+        return offeredSalary < MIN_CONTRACT_EXCEPTION || offeredSalary <= renewalCapAvailable
+    }
+
     fun calculateMarketDemandSalary(
         player: Player,
         isHomeTeamRenewal: Boolean = true

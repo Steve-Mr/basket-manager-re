@@ -54,8 +54,8 @@ object MatchSimulationEngine {
             )
         }
 
-        assignMinutes(localStarters, localReserves, localTactic.benchImportance, boxScores)
-        assignMinutes(visitorStarters, visitorReserves, visitorTactic.benchImportance, boxScores)
+        assignMinutes(localTactic, localRotation, boxScores)
+        assignMinutes(visitorTactic, visitorRotation, boxScores)
 
         val localSlotPositions = buildSlotPositionMap(localTactic)
         val visitorSlotPositions = buildSlotPositionMap(visitorTactic)
@@ -136,6 +136,11 @@ object MatchSimulationEngine {
             visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + penalty + bonus + visitorSynergy.teamDefenseMod
         }
 
+        val injuryMap = mutableMapOf<Long, Int>()
+        val preMatchInjuryMap = (localPlayers + visitorPlayers).associate { it.id to it.stateInjury }
+        localPlayers.forEach { injuryMap[it.id] = it.stateInjury }
+        visitorPlayers.forEach { injuryMap[it.id] = it.stateInjury }
+
         val ruleteEngine = RuleteEngine(
             localTeam = localTeam,
             visitorTeam = visitorTeam,
@@ -151,21 +156,21 @@ object MatchSimulationEngine {
             visitorDefenseMods = visitorModDefense,
             boxScores = boxScores,
             localSlotPositions = localSlotPositions,
-            visitorSlotPositions = visitorSlotPositions
+            visitorSlotPositions = visitorSlotPositions,
+            injuryMap = injuryMap
         )
-
-        val injuryMap = mutableMapOf<Long, Int>()
-        val preMatchInjuryMap = (localPlayers + visitorPlayers).associate { it.id to it.stateInjury }
-        localPlayers.forEach { injuryMap[it.id] = it.stateInjury }
-        visitorPlayers.forEach { injuryMap[it.id] = it.stateInjury }
 
         val localCanInjure = localPlayers.count { it.stateInjury == 0 } > 12
         val visitorCanInjure = visitorPlayers.count { it.stateInjury == 0 } > 12
 
         // Authentic NBA Pace: ~190 total possessions (~95 possessions per team)
-        var possessions = 190
+        val regulationPossessions = 190
+        var possessions = regulationPossessions
         var isOvertime = false
-        var otPossessions = 0
+        var otPeriods = 0
+        var regLocalPts = 0
+        var regVisitorPts = 0
+        var regulationCaptured = false
 
         fun getTeamPoints(isLocal: Boolean): Int {
             val tId = if (isLocal) localTeam.id else visitorTeam.id
@@ -209,13 +214,19 @@ object MatchSimulationEngine {
                 recursionDepth = 0
             )
 
+            if (!regulationCaptured && posIdx == regulationPossessions - 1) {
+                regLocalPts = getTeamPoints(isLocal = true)
+                regVisitorPts = getTeamPoints(isLocal = false)
+                regulationCaptured = true
+            }
+
             if (posIdx == possessions - 1) {
                 val lPts = getTeamPoints(isLocal = true)
                 val vPts = getTeamPoints(isLocal = false)
-                if (lPts == vPts) {
+                if (lPts == vPts && otPeriods < 10) {
                     possessions += 8
                     isOvertime = true
-                    otPossessions += 8
+                    otPeriods++
                 }
             }
             posIdx++
@@ -228,12 +239,26 @@ object MatchSimulationEngine {
             val randomScorer = localRotation.randomOrNull()
             if (randomScorer != null) {
                 boxScores[randomScorer.id]?.shotsFreeOk = (boxScores[randomScorer.id]?.shotsFreeOk ?: 0) + 1
-                localTotalPts += 1
+                localTotalPts = getTeamPoints(isLocal = true)
+                visitorTotalPts = getTeamPoints(isLocal = false)
             }
         }
 
-        val (lQ1, lQ2, lQ3, lQ4, lOt) = distributeQuartersAuthentic(localTotalPts, isOvertime)
-        val (vQ1, vQ2, vQ3, vQ4, vOt) = distributeQuartersAuthentic(visitorTotalPts, isOvertime)
+        if (!isOvertime || !regulationCaptured) {
+            regLocalPts = localTotalPts
+            regVisitorPts = visitorTotalPts
+        }
+
+        val lOt = (localTotalPts - regLocalPts).coerceAtLeast(0)
+        val vOt = (visitorTotalPts - regVisitorPts).coerceAtLeast(0)
+
+        if (otPeriods > 0) {
+            addOvertimeMinutes(localStarters, localRotation, otPeriods, boxScores)
+            addOvertimeMinutes(visitorStarters, visitorRotation, otPeriods, boxScores)
+        }
+
+        val (lQ1, lQ2, lQ3, lQ4) = distributeRegulationQuarters(regLocalPts)
+        val (vQ1, vQ2, vQ3, vQ4) = distributeRegulationQuarters(regVisitorPts)
 
         val updatedMatch = match.copy(
             name = "$visitorTotalPts ${visitorTeam.name} @ $localTotalPts ${localTeam.name}",
@@ -499,7 +524,7 @@ object MatchSimulationEngine {
                 if (!accomplishedAction(check, 1.0f)) {
                     val currentInj = injuryMap[injuredCandidate.id] ?: 0
                     if (currentInj == 0) {
-                        injuryMap[injuredCandidate.id] = -1 // Knock, sit remainder of match
+                        injuryMap[injuredCandidate.id] = -1 // Minor knock; a second knock triggers a multi-day injury and exits the match
                     } else if (currentInj == -1) {
                         val damageType = Random.nextInt(100)
                         val days = when {
@@ -692,43 +717,94 @@ object MatchSimulationEngine {
     }
 
     private fun assignMinutes(
-        starters: List<Player>,
-        reserves: List<Player>,
-        benchImportance: Int,
+        tactic: Tactic,
+        rotation: List<Player>,
         boxScores: MutableMap<Long, MatchResultBuilder>
     ) {
+        val benchImportance = tactic.benchImportance.coerceIn(1, 5)
         val minLow = (benchImportance - 1) * 4
         val minHigh = benchImportance * 4
-        reserves.forEach { r ->
-            val reserveMin = benchImportance + Random.nextInt(minLow, minHigh + 1)
-            boxScores[r.id]?.minutesPlayed = reserveMin.coerceIn(4, 24)
+
+        val slotPairs = listOf(
+            tactic.starterPgId to tactic.reservePgId,
+            tactic.starterSgId to tactic.reserveSgId,
+            tactic.starterSfId to tactic.reserveSfId,
+            tactic.starterPfId to tactic.reservePfId,
+            tactic.starterCId to tactic.reserveCId
+        )
+
+        slotPairs.forEach { (starterId, reserveId) ->
+            val hasStarter = starterId != null && boxScores.containsKey(starterId)
+            val hasReserve = reserveId != null && reserveId != starterId && boxScores.containsKey(reserveId)
+            when {
+                hasStarter && hasReserve -> {
+                    val reserveMin = (benchImportance + Random.nextInt(minLow, minHigh + 1)).coerceIn(4, 24)
+                    val starterMin = 48 - reserveMin
+                    boxScores[reserveId!!]?.minutesPlayed = reserveMin
+                    boxScores[starterId!!]?.minutesPlayed = starterMin
+                }
+                hasStarter -> {
+                    boxScores[starterId!!]?.minutesPlayed = 48
+                }
+                hasReserve -> {
+                    boxScores[reserveId!!]?.minutesPlayed = 48
+                }
+            }
         }
-        starters.forEach { s ->
-            val benchAvg = (benchImportance * 3) + Random.nextInt(1, 4)
-            val starterMin = (48 - benchAvg).coerceIn(24, 42)
-            boxScores[s.id]?.minutesPlayed = starterMin
+
+        if (rotation.isNotEmpty()) {
+            var total = rotation.sumOf { boxScores[it.id]?.minutesPlayed ?: 0 }
+            var idx = 0
+            while (total < 240) {
+                val b = boxScores[rotation[idx % rotation.size].id]
+                if (b != null) {
+                    b.minutesPlayed += 1
+                    total++
+                }
+                idx++
+            }
+            idx = 0
+            while (total > 240) {
+                val b = boxScores[rotation[idx % rotation.size].id]
+                if (b != null && b.minutesPlayed > 1) {
+                    b.minutesPlayed -= 1
+                    total--
+                }
+                idx++
+            }
         }
     }
 
-    private fun distributeQuartersAuthentic(totalPts: Int, isOvertime: Boolean): List<Int> {
+    private fun addOvertimeMinutes(
+        starters: List<Player>,
+        rotation: List<Player>,
+        otPeriods: Int,
+        boxScores: MutableMap<Long, MatchResultBuilder>
+    ) {
+        if (otPeriods <= 0) return
+        val targets = starters.ifEmpty { rotation }
+        if (targets.isEmpty()) return
+        val totalOtMinutes = 25 * otPeriods
+        val perPlayer = totalOtMinutes / targets.size
+        var remainder = totalOtMinutes % targets.size
+        targets.forEach { p ->
+            val extra = perPlayer + if (remainder > 0) { remainder--; 1 } else 0
+            boxScores[p.id]?.let { it.minutesPlayed += extra }
+        }
+    }
+
+    private fun distributeRegulationQuarters(regPts: Int): List<Int> {
         val distributions = listOf(
             listOf(21, 24, 29),
             listOf(17, 24, 28),
             listOf(22, 26, 33)
         )
         val selected = distributions.random().shuffled()
-        val p1 = (totalPts * selected[0]) / 100
-        val p2 = (totalPts * selected[1]) / 100
-        val p3 = (totalPts * selected[2]) / 100
-        var p4 = totalPts - p1 - p2 - p3
-        var otPts = 0
-
-        if (isOvertime) {
-            otPts = (totalPts * 0.08).toInt().coerceAtLeast(2)
-            p4 -= otPts
-        }
-
-        return listOf(p1, p2, p3, p4, otPts)
+        val p1 = (regPts * selected[0]) / 100
+        val p2 = (regPts * selected[1]) / 100
+        val p3 = (regPts * selected[2]) / 100
+        val p4 = regPts - p1 - p2 - p3
+        return listOf(p1, p2, p3, p4)
     }
 
     private fun skillAttempt(percent: Int): Boolean {

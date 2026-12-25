@@ -410,6 +410,7 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="offseason_phase_free_agency">休賽期：自由市場</string>
     <string name="offseason_phase_kickoff">休賽期：新賽季準備</string>
     <string name="bird_rights_note">伯德條款 (+20% 上限)</string>
+    <string name="err_renewal_exceeds_bird_cap">報價超過 120% 伯德條款上限（超出上限時僅允許低於 100 萬的底薪合約）。</string>
     <string name="injured_days_short">傷停 %1$s天</string>
     <string name="sore_short">輕傷</string>
     <string name="empty_slot">空缺</string>

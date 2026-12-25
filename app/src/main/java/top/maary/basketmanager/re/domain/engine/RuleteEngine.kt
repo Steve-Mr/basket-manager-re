@@ -22,7 +22,8 @@ class RuleteEngine(
     private val visitorDefenseMods: Map<Long, Int>,
     private val boxScores: Map<Long, MatchResultBuilder>,
     private val localSlotPositions: Map<Long, Position> = emptyMap(),
-    private val visitorSlotPositions: Map<Long, Position> = emptyMap()
+    private val visitorSlotPositions: Map<Long, Position> = emptyMap(),
+    private val injuryMap: Map<Long, Int> = emptyMap()
 ) {
 
     fun getRulete(skillIndex: Int, teamId: Long): Player? {
@@ -34,26 +35,39 @@ class RuleteEngine(
         val benchImp = (6 - tactic.benchImportance).coerceIn(1, 5)
         val pickTitulars = Random.nextInt(benchImp + 1) < benchImp
 
-        val candidateList = if (pickTitulars) titulars else reserves
-        if (candidateList.isEmpty()) return null
+        val primaryList = if (pickTitulars) titulars else reserves
+        val secondaryList = if (pickTitulars) reserves else titulars
 
-        val weights = candidateList.map { p ->
+        pickWeighted(primaryList, skillIndex, isLocal)?.let { return it }
+        pickWeighted(secondaryList, skillIndex, isLocal)?.let { return it }
+
+        val allCandidates = (primaryList + secondaryList).distinctBy { it.id }
+        return allCandidates
+            .filter { (injuryMap[it.id] ?: it.stateInjury) <= 0 }
+            .minByOrNull { boxScores[it.id]?.fouls ?: 0 }
+            ?: allCandidates.firstOrNull()
+    }
+
+    private fun pickWeighted(candidates: List<Player>, skillIndex: Int, isLocal: Boolean): Player? {
+        if (candidates.isEmpty()) return null
+        val weights = candidates.map { p ->
             getTotalRulete(p, skillIndex, isLocal)
         }
         val totalWeight = weights.sum()
-        if (totalWeight <= 0) return candidateList.randomOrNull()
+        if (totalWeight <= 0) return null
 
         var roll = Random.nextInt(totalWeight) + 1
-        for (i in candidateList.indices) {
+        for (i in candidates.indices) {
             roll -= weights[i]
-            if (roll <= 0) return candidateList[i]
+            if (roll <= 0) return candidates[i]
         }
-        return candidateList.firstOrNull()
+        return candidates.firstOrNull { (injuryMap[it.id] ?: it.stateInjury) <= 0 && (boxScores[it.id]?.fouls ?: 0) < 6 }
     }
 
     private fun getTotalRulete(player: Player, skillIndex: Int, isLocal: Boolean): Int {
         val box = boxScores[player.id]
-        if (player.stateInjury > 0 || box == null || box.fouls >= 6) {
+        val currentInjury = injuryMap[player.id] ?: player.stateInjury
+        if (currentInjury > 0 || box == null || box.fouls >= 6) {
             return 0
         }
 

@@ -8,7 +8,39 @@ data class DevelopmentReport(
     val generatedNews: List<NewsItem>
 )
 
+data class DailyEvolutionResult(
+    val updatedPlayer: Player,
+    val recoveredFromInjury: Boolean
+)
+
 object PlayerDevelopmentEngine {
+
+    fun evolveDailyPlayerState(player: Player): DailyEvolutionResult {
+        var newInjury = player.stateInjury
+        var newForm = player.stateForm
+        var newEnergy = player.stateEnergy
+        var recovered = false
+
+        if (newInjury > 0) {
+            newInjury--
+            newForm = (newForm - Random.nextInt(0, 4)).coerceIn(30, 99)
+            if (newInjury == 0) {
+                recovered = true
+            }
+        } else {
+            newForm = (newForm + Random.nextInt(-17, 16) + ((100 - newForm) / 20)).coerceIn(30, 99)
+            newEnergy = (newEnergy + Random.nextInt(-3, 9) + ((100 - newEnergy) / 20)).coerceIn(20, 99)
+        }
+
+        return DailyEvolutionResult(
+            updatedPlayer = player.copy(
+                stateInjury = newInjury,
+                stateForm = newForm,
+                stateEnergy = newEnergy
+            ),
+            recoveredFromInjury = recovered
+        )
+    }
 
     fun developPlayerAuthentic(
         player: Player,
