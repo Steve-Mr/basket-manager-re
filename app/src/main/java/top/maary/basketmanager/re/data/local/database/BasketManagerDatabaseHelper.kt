@@ -10,7 +10,7 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         const val DATABASE_NAME = "basket_manager_re.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_GAME_SESSION = "game_session"
         const val TABLE_TEAM = "team"
@@ -23,6 +23,7 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
         const val TABLE_NEWS = "news"
         const val TABLE_DRAFT_PICK = "draft_pick"
         const val TABLE_CHALLENGE = "challenge"
+        const val TABLE_PENDING_OFFER = "pending_offer"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -226,18 +227,55 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
             )
         """)
 
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS $TABLE_PENDING_OFFER (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                gameId INTEGER NOT NULL,
+                playerId INTEGER NOT NULL,
+                teamId INTEGER NOT NULL,
+                salary INTEGER NOT NULL,
+                years INTEGER NOT NULL,
+                isRenewal INTEGER NOT NULL DEFAULT 0,
+                createdMatchday INTEGER NOT NULL,
+                resolveMatchday INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING'
+            )
+        """)
+
         // Create Indices for fast querying
         db.execSQL("CREATE INDEX idx_player_game_team ON $TABLE_PLAYER (gameId, teamId)")
         db.execSQL("CREATE INDEX idx_player_game_status ON $TABLE_PLAYER (gameId, playerStatus, draftClassSeason)")
         db.execSQL("CREATE INDEX idx_match_game_day ON $TABLE_MATCH (gameId, matchday)")
         db.execSQL("CREATE INDEX idx_match_result_game ON $TABLE_MATCH_RESULT (gameId, playerId)")
         db.execSQL("CREATE INDEX idx_news_game_day ON $TABLE_NEWS (gameId, matchday)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_offer_game_status ON $TABLE_PENDING_OFFER (gameId, status, resolveMatchday)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             migrateV1ToV2(db)
         }
+        if (oldVersion < 3) {
+            migrateV2ToV3(db)
+        }
+    }
+
+    private fun migrateV2ToV3(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS $TABLE_PENDING_OFFER (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                gameId INTEGER NOT NULL,
+                playerId INTEGER NOT NULL,
+                teamId INTEGER NOT NULL,
+                salary INTEGER NOT NULL,
+                years INTEGER NOT NULL,
+                isRenewal INTEGER NOT NULL DEFAULT 0,
+                createdMatchday INTEGER NOT NULL,
+                resolveMatchday INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING'
+            )
+        """)
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_offer_game_status ON $TABLE_PENDING_OFFER (gameId, status, resolveMatchday)")
     }
 
     private fun migrateV1ToV2(db: SQLiteDatabase) {

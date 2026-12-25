@@ -13,6 +13,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.FreeAgencyEngine
+import top.maary.basketmanager.re.domain.model.OfferStatus
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.components.*
@@ -25,9 +27,21 @@ fun FreeAgentsScreen(
     viewModel: GameDashboardViewModel,
     onNavigateToPlayer: (Long) -> Unit
 ) {
+    val game by viewModel.game.collectAsState()
     val freeAgents by viewModel.freeAgents.collectAsState()
+    val pendingOffers by viewModel.pendingOffers.collectAsState()
     val userTeam by viewModel.userTeam.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
+
+    val currentMatchday = game?.currentMatchday ?: 1
+    val userTeamId = userTeam?.id ?: -1L
+    val userPendingFaOffers = remember(pendingOffers, userTeamId) {
+        pendingOffers.filter { it.teamId == userTeamId && !it.isRenewal && it.status == OfferStatus.PENDING }
+    }
+    val pendingReservedSalary = remember(userPendingFaOffers) {
+        userPendingFaOffers.sumOf { it.salary }
+    }
+    val faNameMap = remember(freeAgents) { freeAgents.associate { it.id to it.shortName } }
 
     var positionFilter by remember { mutableStateOf<Position?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -35,7 +49,7 @@ fun FreeAgentsScreen(
     var feedbackDialog by remember { mutableStateOf<String?>(null) }
 
     val totalSalary = remember(userRoster) { userRoster.filter { it.yearsContract > 0 }.sumOf { it.salary } }
-    val capAvailable = (userTeam?.salaryCap ?: 70_000_000) - totalSalary
+    val capAvailable = (userTeam?.salaryCap ?: 70_000_000) - totalSalary - pendingReservedSalary
 
     val filteredList = remember(freeAgents, positionFilter) {
         freeAgents
@@ -77,17 +91,62 @@ fun FreeAgentsScreen(
         }
         HorizontalDivider()
 
+        if (userPendingFaOffers.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.pending_offers_header, userPendingFaOffers.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    userPendingFaOffers.forEach { offer ->
+                        val pName = faNameMap[offer.playerId] ?: "#${offer.playerId}"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$pName • ${formatCurrencyMoney(offer.salary)}/yr (${offer.years}y) • ${stringResource(R.string.offer_resolves_day, offer.resolveMatchday)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { viewModel.withdrawOffer(offer.id) {} },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(stringResource(R.string.button_withdraw), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
+
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(filteredList) { idx, player ->
+                val pendingForPlayer = userPendingFaOffers.find { it.playerId == player.id }
+                val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(pendingOffers, userTeamId, player.id, currentMatchday)
+                val statusSubtitle = when {
+                    pendingForPlayer != null -> stringResource(R.string.offer_pending_badge, pendingForPlayer.resolveMatchday)
+                    cooldownUntil != null -> stringResource(R.string.offer_cooldown_badge, cooldownUntil)
+                    else -> null
+                }
                 Bm15PlayerRow(
                     player = player,
                     index = idx,
                     mode = PlayerRowMode.CONTRACT,
+                    subtitleOverride = statusSubtitle,
                     onClick = {
-                        if (userRoster.size >= 20) {
-                            feedbackDialog = maxRosterMsg
-                        } else {
-                            negotiatingPlayer = player
+                        when {
+                            pendingForPlayer != null -> feedbackDialog = statusSubtitle
+                            cooldownUntil != null -> feedbackDialog = statusSubtitle
+                            userRoster.size >= 20 -> feedbackDialog = maxRosterMsg
+                            else -> negotiatingPlayer = player
                         }
                     },
                     onLongClick = { onNavigateToPlayer(player.id) }
@@ -123,14 +182,10 @@ fun FreeAgentsScreen(
             isHomeTeamRenewal = false,
             capAvailable = capAvailable,
             onDismiss = { negotiatingPlayer = null },
-            onConfirmOffer = { years, salary, accepted, msg ->
+            onSubmitPendingOffer = { years, salary ->
                 negotiatingPlayer = null
-                if (accepted) {
-                    viewModel.signFreeAgent(player.id, salary, years) { ok ->
-                        feedbackDialog = if (ok) msg else maxRosterMsg
-                    }
-                } else {
-                    feedbackDialog = msg
+                viewModel.submitContractOffer(player.id, salary, years, isRenewal = false) { result ->
+                    feedbackDialog = result.message
                 }
             }
         )

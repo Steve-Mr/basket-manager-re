@@ -177,3 +177,16 @@ data class ChallengeEntity(
     val completed: Boolean = false,
     val completedSeason: Int? = null
 )
+
+data class PendingOfferEntity(
+    val id: Long = 0,
+    val gameId: Long,
+    val playerId: Long,
+    val teamId: Long,
+    val salary: Int,
+    val years: Int,
+    val isRenewal: Boolean = false,
+    val createdMatchday: Int,
+    val resolveMatchday: Int,
+    val status: String = "PENDING"
+)

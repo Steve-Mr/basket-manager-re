@@ -29,7 +29,8 @@ fun ContractNegotiationDialog(
     isHomeTeamRenewal: Boolean = true,
     capAvailable: Int? = null,
     onDismiss: () -> Unit,
-    onConfirmOffer: (years: Int, salary: Int, accepted: Boolean, feedbackMessage: String) -> Unit
+    onConfirmOffer: (years: Int, salary: Int, accepted: Boolean, feedbackMessage: String) -> Unit = { _, _, _, _ -> },
+    onSubmitPendingOffer: ((years: Int, salary: Int) -> Unit)? = null
 ) {
     val isExtension = player.yearsContract > 0
     val (marketSalary, openMarketSalary) = remember(player, isHomeTeamRenewal) {
@@ -358,8 +359,12 @@ fun ContractNegotiationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val (accepted, msg) = ContractEngine.evaluateContractOffer(player, currentOfferedSalaryInt, selectedYears, isHomeTeamRenewal)
-                    onConfirmOffer(totalContractYears, currentOfferedSalaryInt, accepted, msg)
+                    if (onSubmitPendingOffer != null) {
+                        onSubmitPendingOffer(totalContractYears, currentOfferedSalaryInt)
+                    } else {
+                        val (accepted, msg) = ContractEngine.evaluateContractOffer(player, currentOfferedSalaryInt, selectedYears, isHomeTeamRenewal)
+                        onConfirmOffer(totalContractYears, currentOfferedSalaryInt, accepted, msg)
+                    }
                 },
                 enabled = isAffordable
             ) {

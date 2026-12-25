@@ -183,10 +183,10 @@
 | 空自由池 + 10 人残阵 CPU 执行 `evaluateCpuSignings` 后最低人数与合法 10 人轮换率 | **`>= 13` 人 / 100%** |
 
 **防过早返回检查清单**：
-- [ ] DB v2→v3 无损迁移、竞价/冷却/兜底单测全部通过
-- [ ] 双语 `strings.xml` 完整同步，3 项质量门禁全部通过
-- [ ] 只读评审子代理（`research`）零 `REVISE_REQUIRED`
-- [ ] 已更新本文档进度表并原子提交
+- [x] DB v2→v3 无损迁移、竞价/冷却/兜底单测全部通过（`Stage3IntegrityTest`）
+- [x] 双语 `strings.xml` 完整同步，3 项质量门禁全部通过
+- [x] 只读评审子代理（`research`）零 `REVISE_REQUIRED`（结论：`APPROVE`）
+- [x] 已更新本文档进度表并原子提交
 
 ---
 
@@ -230,6 +230,6 @@
 | :--- | :---: | :--- | :---: | :--- |
 | 审计归档 & 整体规划 | `[x] Done` | 归档 2 份审计文件并落地本规划 | — | 基线 `256daed` |
 | Stage 1：P0 守恒、状态与续约帽 | `[x] Done` | 1,000 场 0 异常（67 OT）、成长 0 回滚、120% 帽硬校验 | `e64be9f` | 3 门禁通过 + `research` 评审 `APPROVE` |
-| Stage 2：球员身份、90 人选秀与季后赛 | `[x] Done` | 90 新秀严格守恒、15 落选隔离、DB v2 无损、主场按战绩 | 本次提交 | 含 `Sarid Bhullar` 根治 + `research` 评审 `APPROVE` |
-| Stage 3：竞争报价与 CPU 兜底 | `[ ] Pending` | 延迟竞价、拒绝冷却、空池仍 `>= 13` 人 | — | DB v3 无损迁移 |
+| Stage 2：球员身份、90 人选秀与季后赛 | `[x] Done` | 90 新秀严格守恒、15 落选隔离、DB v2 无损、主场按战绩 | `fd4fd1e` | 含 `Sarid Bhullar` 根治 + `research` 评审 `APPROVE` |
+| Stage 3：竞争报价与 CPU 兜底 | `[x] Done` | 延迟竞价、5 日冷却、空池仍 `>= 13` 人、OVR `55–68` | 本次提交 | DB v3 无损迁移 + `research` 评审 `APPROVE` |
 | Stage 4：10 季无头仿真与校准 | `[ ] Pending` | 10 季 0 崩溃、全部指标落在健康走廊、可复现 | — | 确定性 `Random` 注入 |

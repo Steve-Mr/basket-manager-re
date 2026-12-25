@@ -122,6 +122,9 @@ class GameDashboardViewModel(
     private val _freeAgents = MutableStateFlow<List<Player>>(emptyList())
     val freeAgents: StateFlow<List<Player>> = _freeAgents.asStateFlow()
 
+    private val _pendingOffers = MutableStateFlow<List<PendingOffer>>(emptyList())
+    val pendingOffers: StateFlow<List<PendingOffer>> = _pendingOffers.asStateFlow()
+
     private val _draftPicks = MutableStateFlow<List<DraftPick>>(emptyList())
     val draftPicks: StateFlow<List<DraftPick>> = _draftPicks.asStateFlow()
 
@@ -173,6 +176,7 @@ class GameDashboardViewModel(
         _scheduleMatches.value = repository.getMatchesForDay(g.id, g.currentMatchday)
         _news.value = repository.getNews(g.id)
         _freeAgents.value = repository.getFreeAgents(g.id)
+        _pendingOffers.value = repository.getPendingOffers(g.id)
         _draftPicks.value = repository.getDraftPicks(g.id)
         _draftProspects.value = repository.getDraftProspects(g.id)
         _playoffSeries.value = repository.getPlayoffSeries(g.id)
@@ -449,6 +453,33 @@ class GameDashboardViewModel(
                 _game.value?.let { refreshGameData(it) }
             }
             onComplete(success)
+        }
+    }
+
+    fun submitContractOffer(
+        playerId: Long,
+        salary: Int,
+        years: Int,
+        isRenewal: Boolean,
+        onComplete: (OfferSubmissionResult) -> Unit
+    ) {
+        val team = _userTeam.value ?: return
+        viewModelScope.launch {
+            val result = repository.submitContractOffer(playerId, team.id, salary, years, isRenewal)
+            if (result.success) {
+                _game.value?.let { refreshGameData(it) }
+            }
+            onComplete(result)
+        }
+    }
+
+    fun withdrawOffer(offerId: Long, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = repository.withdrawOffer(offerId)
+            if (ok) {
+                _game.value?.let { refreshGameData(it) }
+            }
+            onComplete(ok)
         }
     }
 
