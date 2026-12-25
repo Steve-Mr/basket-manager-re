@@ -150,7 +150,13 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             rawPlayers.forEach { parsed ->
                 val matchedTeam = createdTeams.find { it.name.equals(parsed.teamCode, ignoreCase = true) }
                 val assignedTeamId = if (parsed.teamCode == "0" || matchedTeam == null) null else matchedTeam.id
-                val playerEntity = parsed.player.copy(gameId = gameId, teamId = assignedTeamId).toEntity()
+                val status = if (assignedTeamId != null) PlayerStatus.ACTIVE else PlayerStatus.FREE_AGENT
+                val playerEntity = parsed.player.copy(
+                    gameId = gameId,
+                    teamId = assignedTeamId,
+                    playerStatus = status,
+                    draftClassSeason = null
+                ).toEntity()
                 insertPlayerDirect(db, playerEntity)
             }
 
@@ -172,7 +178,12 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             }
 
             // 5b. Generate Season 1 Upcoming Draft Class (17..20yo -> ages +1 to 18..21 on Day 226)
-            val previewProspects = DraftEngine.generateDraftProspects(gameId, 90, isPreSeasonPreview = true)
+            val previewProspects = DraftEngine.generateDraftProspects(
+                gameId = gameId,
+                count = DraftEngine.DRAFT_CLASS_SIZE,
+                isPreSeasonPreview = true,
+                draftClassSeason = 1
+            )
             previewProspects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
 
             // 6. First Welcome News
@@ -215,6 +226,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             db.delete(DB.TABLE_PLAYOFF_SERIES, "gameId = ?", arrayOf(gameId.toString()))
             db.delete(DB.TABLE_NEWS, "gameId = ?", arrayOf(gameId.toString()))
             db.delete(DB.TABLE_DRAFT_PICK, "gameId = ?", arrayOf(gameId.toString()))
+            db.delete(DB.TABLE_PENDING_OFFER, "gameId = ?", arrayOf(gameId.toString()))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -288,15 +300,9 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
     }
 
     override suspend fun getFreeAgents(gameId: Long): List<Player> = withContext(Dispatchers.IO) {
-        val game = getGame(gameId)
-        val currentDay = game?.currentMatchday ?: 1
         val list = mutableListOf<Player>()
         val db = dbHelper.readableDatabase
-        val query = if (currentDay < 233) {
-            "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND (yearsExperience > 0 OR age > 23)"
-        } else {
-            "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND (teamId IS NULL OR teamId = 0)"
-        }
+        val query = "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND playerStatus IN ('FREE_AGENT', 'UNDRAFTED_FA')"
         val cursor = db.rawQuery(query, arrayOf(gameId.toString()))
         cursor.use { c ->
             while (c.moveToNext()) {
@@ -636,17 +642,12 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         }
         if (remainingPicks.isEmpty()) return
 
-        val prospectCursor = db.rawQuery(
-            "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND yearsContract = 0 AND yearsExperience = 0 AND age <= 23",
+        val seasonCursor = db.rawQuery(
+            "SELECT currentSeason FROM ${DB.TABLE_GAME_SESSION} WHERE id = ?",
             arrayOf(gameId.toString())
         )
-        val availableProspects = mutableListOf<Player>()
-        prospectCursor.use { c ->
-            while (c.moveToNext()) {
-                availableProspects.add(cursorToPlayer(c).toDomain())
-            }
-        }
-        availableProspects.sortByDescending { it.overallRating }
+        val currentSeason = seasonCursor.use { c -> if (c.moveToFirst()) c.getInt(0) else 1 }
+        val availableProspects = getDraftProspectsDirect(db, gameId, currentSeason).toMutableList()
 
         val teams = mutableMapOf<Long, Team>()
         val tCursor = db.rawQuery("SELECT * FROM ${DB.TABLE_TEAM} WHERE gameId = ?", arrayOf(gameId.toString()))
@@ -665,7 +666,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             val (salary, years) = DraftEngine.calculateRookieSalary(pick.round, pick.position ?: 1)
 
             db.execSQL(
-                "UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ? WHERE id = ?",
+                "UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ?, playerStatus = 'ACTIVE', draftClassSeason = NULL WHERE id = ?",
                 arrayOf(pick.currentTeamId, salary, years, selected.id)
             )
             db.delete(DB.TABLE_DRAFT_PICK, "id = ?", arrayOf(pick.id.toString()))
@@ -693,21 +694,27 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         if (unrenewed.isEmpty()) return@withContext 0
 
         unrenewed.forEach { p ->
-            db.execSQL("UPDATE ${DB.TABLE_PLAYER} SET teamId = NULL, salary = 0 WHERE id = ?", arrayOf(p.id))
+            db.execSQL(
+                "UPDATE ${DB.TABLE_PLAYER} SET teamId = NULL, salary = 0, playerStatus = 'FREE_AGENT', draftClassSeason = NULL WHERE id = ?",
+                arrayOf(p.id)
+            )
         }
         cleanTacticsForRemovedPlayersDirect(db, gameId, unrenewed.map { it.id }.toSet())
         unrenewed.size
     }
 
     override suspend fun ensureSeasonProspects(gameId: Long): Unit = withContext(Dispatchers.IO) {
-        val existing = getDraftProspects(gameId)
-        if (existing.isNotEmpty()) return@withContext
-        val currentDay = getGame(gameId)?.currentMatchday ?: 1
-        if (currentDay >= 231) return@withContext
+        val game = getGame(gameId) ?: return@withContext
+        if (game.currentMatchday >= 231) return@withContext
         val db = dbHelper.writableDatabase
-        val isPreSeason = currentDay < 226
-        val prospects = DraftEngine.generateDraftProspects(gameId, 90, isPreSeasonPreview = isPreSeason)
-        prospects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
+        val existing = getDraftProspectsDirect(db, gameId, game.currentSeason)
+        val missing = DraftEngine.reconcileDraftClassProspects(
+            gameId = gameId,
+            currentSeason = game.currentSeason,
+            currentMatchday = game.currentMatchday,
+            existingProspectsForSeason = existing
+        )
+        missing.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
     }
 
     override suspend fun ensureDraftInitialized(gameId: Long): Unit = withContext(Dispatchers.IO) {
@@ -764,26 +771,43 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             updateDynamicDraftPickValuesDirect(db, gameId, orderMap)
         }
 
-        val prospects = getDraftProspects(gameId)
-        if (prospects.isEmpty()) {
-            val newProspects = DraftEngine.generateDraftProspects(gameId, 90)
-            newProspects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
-        }
+        val game = getGame(gameId)
+        val currentSeason = game?.currentSeason ?: 1
+        val currentDay = game?.currentMatchday ?: 231
+        val remainingPicksCount = getDraftPicks(gameId).size
+        val existingProspects = getDraftProspectsDirect(db, gameId, currentSeason)
+        val missingProspects = DraftEngine.reconcileDraftClassProspects(
+            gameId = gameId,
+            currentSeason = currentSeason,
+            currentMatchday = currentDay,
+            existingProspectsForSeason = existingProspects,
+            remainingPicksCount = remainingPicksCount
+        )
+        missingProspects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
     }
 
-    override suspend fun getDraftProspects(gameId: Long): List<Player> = withContext(Dispatchers.IO) {
+    private fun getDraftProspectsDirect(
+        db: SQLiteDatabase,
+        gameId: Long,
+        season: Int
+    ): List<Player> {
         val list = mutableListOf<Player>()
-        val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
-            "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND yearsContract = 0 AND yearsExperience = 0 AND age <= 23",
-            arrayOf(gameId.toString())
+            "SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ? AND playerStatus = ? AND draftClassSeason = ?",
+            arrayOf(gameId.toString(), PlayerStatus.DRAFT_PROSPECT.code, season.toString())
         )
         cursor.use { c ->
             while (c.moveToNext()) {
                 list.add(cursorToPlayer(c).toDomain())
             }
         }
-        list.sortedByDescending { it.overallRating }
+        return list.sortedByDescending { it.overallRating }
+    }
+
+    override suspend fun getDraftProspects(gameId: Long): List<Player> = withContext(Dispatchers.IO) {
+        val currentSeason = getGame(gameId)?.currentSeason ?: 1
+        val db = dbHelper.readableDatabase
+        getDraftProspectsDirect(db, gameId, currentSeason)
     }
 
     override suspend fun executeTrade(proposal: TradeProposal): TradeEvaluationResult = withContext(Dispatchers.IO) {
@@ -862,6 +886,8 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             put("teamId", teamId)
             put("salary", salary)
             put("yearsContract", years)
+            put("playerStatus", PlayerStatus.ACTIVE.code)
+            putNull("draftClassSeason")
         }
         db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(playerId.toString()))
 
@@ -878,6 +904,15 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
     }
 
     override suspend fun extendContract(playerId: Long, years: Int, salary: Int): Boolean = withContext(Dispatchers.IO) {
+        if (years <= 0 || salary < 0) return@withContext false
+        val player = getPlayer(playerId) ?: return@withContext false
+        val teamId = player.teamId ?: return@withContext false
+        val team = getTeam(teamId) ?: return@withContext false
+        val roster = getTeamPlayers(teamId)
+        val renewalCapAvailable = ContractEngine.calculateRenewalCapAvailable(team.salaryCap, roster, playerId)
+        if (!ContractEngine.canAffordRenewal(salary, renewalCapAvailable)) {
+            return@withContext false
+        }
         val db = dbHelper.writableDatabase
         val cv = ContentValues().apply {
             put("yearsContract", years)
@@ -885,6 +920,249 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         }
         val count = db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(playerId.toString()))
         count > 0
+    }
+
+    override suspend fun getPendingOffers(gameId: Long): List<PendingOffer> = withContext(Dispatchers.IO) {
+        val db = dbHelper.readableDatabase
+        getPendingOffersDirect(db, gameId)
+    }
+
+    override suspend fun submitContractOffer(
+        playerId: Long,
+        teamId: Long,
+        salary: Int,
+        years: Int,
+        isRenewal: Boolean
+    ): OfferSubmissionResult = withContext(Dispatchers.IO) {
+        if (years <= 0 || salary < 0) {
+            return@withContext OfferSubmissionResult(false, null, "Invalid contract terms.")
+        }
+        val team = getTeam(teamId) ?: return@withContext OfferSubmissionResult(false, null, "Team not found.")
+        val game = getGame(team.gameId) ?: return@withContext OfferSubmissionResult(false, null, "Game not found.")
+        val player = getPlayer(playerId) ?: return@withContext OfferSubmissionResult(false, null, "Player not found.")
+        val roster = getTeamPlayers(teamId)
+        val db = dbHelper.writableDatabase
+        val existingOffers = getPendingOffersDirect(db, game.id)
+
+        if (FreeAgencyEngine.hasActivePendingOffer(existingOffers, teamId, playerId)) {
+            return@withContext OfferSubmissionResult(
+                false,
+                null,
+                "You already have a pending offer for ${player.name}."
+            )
+        }
+        val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(existingOffers, teamId, playerId, game.currentMatchday)
+        if (cooldownUntil != null) {
+            return@withContext OfferSubmissionResult(
+                false,
+                null,
+                "${player.name} recently rejected your offer. You can offer again on Day $cooldownUntil."
+            )
+        }
+
+        val activePendingForTeam = existingOffers.filter {
+            it.teamId == teamId && it.status == OfferStatus.PENDING
+        }
+        val pendingReservedSalary = activePendingForTeam
+            .filter { it.playerId != playerId }
+            .sumOf { it.salary }
+
+        if (isRenewal) {
+            if (player.teamId != teamId) {
+                return@withContext OfferSubmissionResult(false, null, "Player is not on your roster.")
+            }
+            val room = ContractEngine.calculateRenewalCapAvailable(team.salaryCap, roster, playerId) - pendingReservedSalary
+            if (!ContractEngine.canAffordRenewal(salary, room)) {
+                return@withContext OfferSubmissionResult(
+                    false,
+                    null,
+                    "Offer exceeds your available 120% Bird Rights cap room."
+                )
+            }
+        } else {
+            if (player.teamId != null) {
+                return@withContext OfferSubmissionResult(false, null, "Player is no longer a Free Agent.")
+            }
+            val pendingFaCount = activePendingForTeam.count { !it.isRenewal }
+            if (roster.size + pendingFaCount >= 20) {
+                return@withContext OfferSubmissionResult(false, null, "Roster limit (20) reached including pending offers.")
+            }
+            val activePayroll = roster.filter { it.yearsContract > 0 }.sumOf { it.salary }
+            val capAvailable = team.salaryCap - activePayroll - pendingReservedSalary
+            if (salary >= FreeAgencyEngine.MIN_SALARY_EXCEPTION && salary > capAvailable) {
+                return@withContext OfferSubmissionResult(false, null, "Insufficient salary cap space.")
+            }
+        }
+
+        val resolveMatchday = FreeAgencyEngine.calculateResolveMatchday(game.currentMatchday, isRenewal)
+        val userOffer = PendingOffer(
+            gameId = game.id,
+            playerId = playerId,
+            teamId = teamId,
+            salary = salary,
+            years = years,
+            isRenewal = isRenewal,
+            createdMatchday = game.currentMatchday,
+            resolveMatchday = resolveMatchday,
+            status = OfferStatus.PENDING
+        )
+
+        db.beginTransaction()
+        try {
+            val newId = db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(userOffer))
+            val savedOffer = userOffer.copy(id = newId)
+
+            if (!isRenewal) {
+                val teams = getTeams(game.id)
+                val rostersByTeam = getPlayers(game.id)
+                    .filter { it.teamId != null }
+                    .groupBy { it.teamId!! }
+                val cpuOffers = FreeAgencyEngine.generateCpuCompetingOffers(
+                    gameId = game.id,
+                    player = player,
+                    resolveMatchday = resolveMatchday,
+                    currentMatchday = game.currentMatchday,
+                    teams = teams,
+                    rostersByTeamId = rostersByTeam,
+                    existingOffers = existingOffers + savedOffer,
+                    excludeTeamId = teamId
+                )
+                cpuOffers.forEach { cpuOffer ->
+                    db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(cpuOffer))
+                }
+            }
+            db.setTransactionSuccessful()
+            val message = "Offer submitted for ${player.name}. Decision expected on Day $resolveMatchday."
+            OfferSubmissionResult(true, savedOffer, message)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override suspend fun withdrawOffer(offerId: Long): Boolean = withContext(Dispatchers.IO) {
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply { put("status", OfferStatus.WITHDRAWN.code) }
+        val updated = db.update(
+            DB.TABLE_PENDING_OFFER,
+            cv,
+            "id = ? AND status = ?",
+            arrayOf(offerId.toString(), OfferStatus.PENDING.code)
+        )
+        updated > 0
+    }
+
+    private fun getPendingOffersDirect(db: SQLiteDatabase, gameId: Long): List<PendingOffer> {
+        val list = mutableListOf<PendingOffer>()
+        val cursor = db.rawQuery(
+            "SELECT * FROM ${DB.TABLE_PENDING_OFFER} WHERE gameId = ? ORDER BY createdMatchday DESC, id DESC",
+            arrayOf(gameId.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(cursorToPendingOffer(c))
+            }
+        }
+        return list
+    }
+
+    private fun pendingOfferToContentValues(offer: PendingOffer): ContentValues = ContentValues().apply {
+        put("gameId", offer.gameId)
+        put("playerId", offer.playerId)
+        put("teamId", offer.teamId)
+        put("salary", offer.salary)
+        put("years", offer.years)
+        put("isRenewal", if (offer.isRenewal) 1 else 0)
+        put("createdMatchday", offer.createdMatchday)
+        put("resolveMatchday", offer.resolveMatchday)
+        put("status", offer.status.code)
+    }
+
+    private fun cursorToPendingOffer(c: Cursor): PendingOffer = PendingOffer(
+        id = c.getLong(c.getColumnIndexOrThrow("id")),
+        gameId = c.getLong(c.getColumnIndexOrThrow("gameId")),
+        playerId = c.getLong(c.getColumnIndexOrThrow("playerId")),
+        teamId = c.getLong(c.getColumnIndexOrThrow("teamId")),
+        salary = c.getInt(c.getColumnIndexOrThrow("salary")),
+        years = c.getInt(c.getColumnIndexOrThrow("years")),
+        isRenewal = c.getInt(c.getColumnIndexOrThrow("isRenewal")) == 1,
+        createdMatchday = c.getInt(c.getColumnIndexOrThrow("createdMatchday")),
+        resolveMatchday = c.getInt(c.getColumnIndexOrThrow("resolveMatchday")),
+        status = OfferStatus.fromCode(c.getString(c.getColumnIndexOrThrow("status")))
+    )
+
+    private fun resolveDueOffersDirect(
+        db: SQLiteDatabase,
+        game: GameSession,
+        resolveDay: Int,
+        forceResolveAllType: Boolean? = null
+    ) {
+        val pendingOffers = getPendingOffersDirect(db, game.id).filter { offer ->
+            offer.status == OfferStatus.PENDING &&
+                if (forceResolveAllType != null) offer.isRenewal == forceResolveAllType
+                else offer.resolveMatchday <= resolveDay
+        }
+        if (pendingOffers.isEmpty()) return
+
+        val normalizedDue = pendingOffers.map {
+            if (forceResolveAllType != null) it.copy(resolveMatchday = resolveDay) else it
+        }
+        val playersList = mutableListOf<Player>()
+        db.rawQuery("SELECT * FROM ${DB.TABLE_PLAYER} WHERE gameId = ?", arrayOf(game.id.toString())).use { c ->
+            while (c.moveToNext()) {
+                playersList.add(cursorToPlayer(c).toDomain())
+            }
+        }
+        val playersById = playersList.associateBy { it.id }
+        val teamsById = mutableMapOf<Long, Team>()
+        db.rawQuery("SELECT * FROM ${DB.TABLE_TEAM} WHERE gameId = ?", arrayOf(game.id.toString())).use { c ->
+            while (c.moveToNext()) {
+                val t = cursorToTeam(c).toDomain()
+                teamsById[t.id] = t
+            }
+        }
+        val rostersByTeamId = playersList.filter { it.teamId != null }.groupBy { it.teamId!! }
+
+        val outcome = FreeAgencyEngine.resolveDueOffers(
+            gameId = game.id,
+            currentMatchday = resolveDay,
+            dueOffers = normalizedDue,
+            playersById = playersById,
+            teamsById = teamsById,
+            rostersByTeamId = rostersByTeamId,
+            userTeamId = game.userTeamId
+        )
+
+        outcome.acceptedOffers.forEach { offer ->
+            val cvOffer = ContentValues().apply {
+                put("status", OfferStatus.ACCEPTED.code)
+                put("resolveMatchday", resolveDay)
+            }
+            db.update(DB.TABLE_PENDING_OFFER, cvOffer, "id = ?", arrayOf(offer.id.toString()))
+
+            if (offer.isRenewal) {
+                db.execSQL(
+                    "UPDATE ${DB.TABLE_PLAYER} SET yearsContract = ?, salary = ? WHERE id = ?",
+                    arrayOf(offer.years, offer.salary, offer.playerId)
+                )
+            } else {
+                db.execSQL(
+                    "UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ?, playerStatus = 'ACTIVE', draftClassSeason = NULL WHERE id = ?",
+                    arrayOf(offer.teamId, offer.salary, offer.years, offer.playerId)
+                )
+            }
+        }
+
+        outcome.rejectedOffers.forEach { offer ->
+            val cvOffer = ContentValues().apply {
+                put("status", OfferStatus.REJECTED.code)
+                put("resolveMatchday", resolveDay)
+            }
+            db.update(DB.TABLE_PENDING_OFFER, cvOffer, "id = ?", arrayOf(offer.id.toString()))
+        }
+
+        outcome.generatedNews.forEach { n ->
+            insertNewsDirect(db, n.toEntity())
+        }
     }
 
     override suspend fun selectDraftPick(prospectId: Long, pickId: Long): Boolean = withContext(Dispatchers.IO) {
@@ -912,6 +1190,8 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             put("teamId", teamId)
             put("salary", salary)
             put("yearsContract", years)
+            put("playerStatus", PlayerStatus.ACTIVE.code)
+            putNull("draftClassSeason")
         }
         db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(prospectId.toString()))
         db.delete(DB.TABLE_DRAFT_PICK, "id = ?", arrayOf(pickId.toString()))
@@ -987,49 +1267,48 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
+            // 0. Resolve any due pending contract / free agency offers
+            resolveDueOffersDirect(db, game, currentDay)
+
             // 1. Daily Player State Evolution
             val allPlayers = getPlayers(gameId)
-            allPlayers.forEach { p ->
-                var newInjury = p.stateInjury
-                var newForm = p.stateForm
-                var newEnergy = p.stateEnergy
-
-                if (newInjury > 0) {
-                    newInjury--
-                    newForm = (newForm - Random.nextInt(0, 4)).coerceIn(30, 99)
-                    if (newInjury == 0 && p.teamId == game.userTeamId) {
-                        val recNews = NewsItem(
-                            gameId = gameId,
-                            matchday = currentDay,
-                            type = NewsType.RECOVERY,
-                            title = "Medical Clearance: ${p.shortName}",
-                            body = "${p.name} has fully recovered from injury and is cleared to play.",
-                            team1Id = p.teamId,
-                            playerId = p.id
-                        )
-                        insertNewsDirect(db, recNews.toEntity())
-                    }
-                } else {
-                    newForm = (newForm + Random.nextInt(-17, 16) + ((100 - newForm) / 20)).coerceIn(30, 99)
-                    newEnergy = (newEnergy + Random.nextInt(-3, 9) + ((100 - newEnergy) / 20)).coerceIn(20, 99)
+            val evolvedPlayers = allPlayers.map { p ->
+                val evo = PlayerDevelopmentEngine.evolveDailyPlayerState(p)
+                val updated = evo.updatedPlayer
+                if (evo.recoveredFromInjury && p.teamId == game.userTeamId) {
+                    val recNews = NewsItem(
+                        gameId = gameId,
+                        matchday = currentDay,
+                        type = NewsType.RECOVERY,
+                        title = "Medical Clearance: ${p.shortName}",
+                        body = "${p.name} has fully recovered from injury and is cleared to play.",
+                        team1Id = p.teamId,
+                        playerId = p.id
+                    )
+                    insertNewsDirect(db, recNews.toEntity())
                 }
-
-                if (newInjury != p.stateInjury || newForm != p.stateForm || newEnergy != p.stateEnergy) {
-                    db.execSQL("UPDATE ${DB.TABLE_PLAYER} SET stateInjury = ?, stateForm = ?, stateEnergy = ? WHERE id = ?", arrayOf(newInjury, newForm, newEnergy, p.id))
+                if (updated.stateInjury != p.stateInjury || updated.stateForm != p.stateForm || updated.stateEnergy != p.stateEnergy) {
+                    db.execSQL(
+                        "UPDATE ${DB.TABLE_PLAYER} SET stateInjury = ?, stateForm = ?, stateEnergy = ? WHERE id = ?",
+                        arrayOf(updated.stateInjury, updated.stateForm, updated.stateEnergy, p.id)
+                    )
                 }
+                updated
             }
 
-            // 2. Player Development Tick (Authentic 10-Day Window; skip un-drafted prospects)
-            val devCandidates = allPlayers.filter { p ->
-                val isProspect = p.teamId == null && p.yearsContract == 0 && p.yearsExperience == 0 && p.age <= 21
-                !isProspect && (p.id % 10) == (currentDay.toLong() % 10)
-            }
-            val statsMap = getAllPlayerStats(gameId)
-            devCandidates.forEach { p ->
-                val recentBoxScores = statsMap[p.id]?.filter { it.matchday > currentDay - 10 } ?: emptyList()
-                val devReport = PlayerDevelopmentEngine.developPlayerAuthentic(p, recentBoxScores, currentDay, game.userTeamId)
-                db.update(DB.TABLE_PLAYER, playerToContentValues(devReport.updatedPlayer.toEntity()), "id = ?", arrayOf(p.id.toString()))
-                devReport.generatedNews.forEach { n -> insertNewsDirect(db, n.toEntity()) }
+            // 2. Player Development Tick (Authentic 10-Day Window; regular season & playoffs only, skip un-drafted prospects)
+            if (currentDay < 226) {
+                val devCandidates = evolvedPlayers.filter { p ->
+                    val isProspect = p.playerStatus == PlayerStatus.DRAFT_PROSPECT
+                    !isProspect && (p.id % 10) == (currentDay.toLong() % 10)
+                }
+                val statsMap = getAllPlayerStats(gameId)
+                devCandidates.forEach { p ->
+                    val recentBoxScores = statsMap[p.id]?.filter { it.matchday > currentDay - 10 } ?: emptyList()
+                    val devReport = PlayerDevelopmentEngine.developPlayerAuthentic(p, recentBoxScores, currentDay, game.userTeamId)
+                    updatePlayerSkillsDirect(db, devReport.updatedPlayer)
+                    devReport.generatedNews.forEach { n -> insertNewsDirect(db, n.toEntity()) }
+                }
             }
 
             when {
@@ -1094,7 +1373,10 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                         val west = standings.filter { it.conference == Conference.WEST }
                             .sortedWith(compareByDescending<StandingsItem> { it.gamesWon }.thenBy { it.gamesLost }.thenByDescending { it.pointDiff })
                         val seriesList = PlayoffsEngine.generatePlayoffFirstRound(gameId, east, west)
-                        seriesList.forEach { s -> insertPlayoffSeriesDirect(db, s) }
+                        seriesList.forEach { s ->
+                            insertPlayoffSeriesDirect(db, s)
+                            preSchedulePlayoffSeriesMatchesDirect(db, s)
+                        }
 
                         val eastSummary = east.take(8).mapIndexed { idx, s -> "${idx + 1}. ${s.teamName} (${s.gamesWon}-${s.gamesLost})" }.joinToString(", ")
                         val westSummary = west.take(8).mapIndexed { idx, s -> "${idx + 1}. ${s.teamName} (${s.gamesWon}-${s.gamesLost})" }.joinToString(", ")
@@ -1145,8 +1427,11 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                         val round1 = seriesList.filter { it.round == 1 }
                         val round2Existing = seriesList.filter { it.round == 2 }
                         if (round1.size == 8 && round1.all { it.winnerTeamId != null } && round2Existing.isEmpty()) {
-                            val semis = PlayoffsEngine.generateConferenceSemifinals(gameId, round1)
-                            semis.forEach { insertPlayoffSeriesDirect(db, it) }
+                            val semis = PlayoffsEngine.generateConferenceSemifinals(gameId, round1, getStandings(gameId))
+                            semis.forEach { s ->
+                                insertPlayoffSeriesDirect(db, s)
+                                preSchedulePlayoffSeriesMatchesDirect(db, s)
+                            }
                             val news = NewsItem(
                                 gameId = gameId,
                                 matchday = currentDay,
@@ -1160,8 +1445,11 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                         val round2 = seriesList.filter { it.round == 2 }
                         val round3Existing = seriesList.filter { it.round == 3 }
                         if (round2.size == 4 && round2.all { it.winnerTeamId != null } && round3Existing.isEmpty()) {
-                            val confFinals = PlayoffsEngine.generateConferenceFinals(gameId, round2)
-                            confFinals.forEach { insertPlayoffSeriesDirect(db, it) }
+                            val confFinals = PlayoffsEngine.generateConferenceFinals(gameId, round2, getStandings(gameId))
+                            confFinals.forEach { s ->
+                                insertPlayoffSeriesDirect(db, s)
+                                preSchedulePlayoffSeriesMatchesDirect(db, s)
+                            }
                             val news = NewsItem(
                                 gameId = gameId,
                                 matchday = currentDay,
@@ -1175,9 +1463,10 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                         val round3 = seriesList.filter { it.round == 3 }
                         val finalsExisting = seriesList.find { it.round == 4 }
                         if (round3.size == 2 && round3.all { it.winnerTeamId != null } && finalsExisting == null) {
-                            val nbaFinals = PlayoffsEngine.generateNbaFinals(gameId, round3)
+                            val nbaFinals = PlayoffsEngine.generateNbaFinals(gameId, round3, getStandings(gameId))
                             if (nbaFinals != null) {
                                 insertPlayoffSeriesDirect(db, nbaFinals)
+                                preSchedulePlayoffSeriesMatchesDirect(db, nbaFinals)
                                 val t1 = teamMap[nbaFinals.team1Id]
                                 val t2 = teamMap[nbaFinals.team2Id]
                                 val news = NewsItem(
@@ -1231,20 +1520,9 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                                 LineupOptimizer.optimizeLineup(visitorPlayers, getTactic(visitorTeam.id) ?: Tactic(teamId = visitorTeam.id))
                             }
 
-                            val match = Match(
-                                id = 0,
-                                gameId = gameId,
-                                matchday = currentDay,
-                                teamLocalId = homeId,
-                                teamVisitorId = awayId,
-                                name = when (series.round) {
-                                    1 -> "Playoffs R1 G${gamesPlayed + 1}"
-                                    2 -> "Playoffs Semis G${gamesPlayed + 1}"
-                                    3 -> "Conf Finals G${gamesPlayed + 1}"
-                                    else -> "World Finals G${gamesPlayed + 1}"
-                                },
-                                isPlayed = false
-                            )
+                            val existingScheduledMatch = findScheduledPlayoffMatchDirect(db, gameId, currentDay, homeId, awayId)
+                            val match = existingScheduledMatch
+                                ?: PlayoffsEngine.buildPlayoffMatchForGameIndex(series, gamesPlayed)!!
 
                             val simResult = MatchSimulationEngine.simulateMatch(
                                 match = match,
@@ -1258,9 +1536,14 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                                 userTeamId = game.userTeamId
                             )
 
-                            val insertedMatchId = insertMatchDirect(db, simResult.match.toEntity())
+                            val persistedMatchId = if (existingScheduledMatch != null) {
+                                updateMatchDirect(db, simResult.match.copy(id = existingScheduledMatch.id).toEntity())
+                                existingScheduledMatch.id
+                            } else {
+                                insertMatchDirect(db, simResult.match.toEntity())
+                            }
                             simResult.playerResults.forEach { pr ->
-                                insertMatchResultDirect(db, pr.copy(matchId = insertedMatchId).toEntity())
+                                insertMatchResultDirect(db, pr.copy(matchId = persistedMatchId).toEntity())
                             }
                             simResult.updatedPlayers.forEach { p ->
                                 db.update(DB.TABLE_PLAYER, playerToContentValues(p.toEntity()), "id = ?", arrayOf(p.id.toString()))
@@ -1272,6 +1555,20 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                             val winnerTeamId = if ((simResult.match.localScore ?: 0) > (simResult.match.visitorScore ?: 0)) homeId else awayId
                             val updatedSeries = PlayoffsEngine.updateSeriesAfterMatch(series, winnerTeamId)
                             db.update(DB.TABLE_PLAYOFF_SERIES, playoffSeriesToContentValues(updatedSeries), "id = ?", arrayOf(series.id.toString()))
+
+                            if (updatedSeries.winnerTeamId != null) {
+                                deleteRemainingUnplayedSeriesMatchesDirect(db, gameId, updatedSeries, currentDay)
+                            } else {
+                                val nextGameIdx = updatedSeries.team1Wins + updatedSeries.team2Wins
+                                if (nextGameIdx >= 4) {
+                                    PlayoffsEngine.buildPlayoffMatchForGameIndex(updatedSeries, nextGameIdx)?.let { nextMatch ->
+                                        val alreadyPresent = findScheduledPlayoffMatchDirect(db, gameId, nextMatch.matchday, nextMatch.teamLocalId, nextMatch.teamVisitorId)
+                                        if (alreadyPresent == null) {
+                                            insertMatchDirect(db, nextMatch.toEntity())
+                                        }
+                                    }
+                                }
+                            }
 
                             // Announcement for all playoff series conclusions across the league
                             if (updatedSeries.winnerTeamId != null && series.winnerTeamId == null) {
@@ -1346,7 +1643,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                 // Season Finish: Retirements, Cap Adjustments, & CPU Renewals R1 (Matchday 226 -> 227)
                 currentDay == 226 -> {
                     val teamsMap = getTeams(gameId).associateBy { it.id }
-                    val (active, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(allPlayers)
+                    val (active, retired) = PlayerDevelopmentEngine.handleSeasonRetirements(evolvedPlayers)
                     active.forEach { p ->
                         db.update(DB.TABLE_PLAYER, playerToContentValues(p.toEntity()), "id = ?", arrayOf(p.id.toString()))
                     }
@@ -1455,10 +1752,14 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
 
                 // Day 229 -> 230 (Enter Trade Day): Finish Renewals, Release Unrenewed, Lock Draft Order & Values
                 currentDay == 229 -> {
+                    resolveDueOffersDirect(db, game, 229, forceResolveAllType = true)
                     val unrenewedPlayers = getPlayers(gameId).filter { it.yearsContract == 0 && it.teamId != null }
                     if (unrenewedPlayers.isNotEmpty()) {
                         unrenewedPlayers.forEach { p ->
-                            db.execSQL("UPDATE ${DB.TABLE_PLAYER} SET teamId = NULL, salary = 0 WHERE id = ?", arrayOf(p.id))
+                            db.execSQL(
+                                "UPDATE ${DB.TABLE_PLAYER} SET teamId = NULL, salary = 0, playerStatus = 'FREE_AGENT', draftClassSeason = NULL WHERE id = ?",
+                                arrayOf(p.id)
+                            )
                         }
                         cleanTacticsForRemovedPlayersDirect(db, gameId, unrenewedPlayers.map { it.id }.toSet())
                     }
@@ -1489,12 +1790,16 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     insertNewsDirect(db, tradeDayNews.toEntity())
                 }
 
-                // Day 230 -> 231 (Enter Draft Round 1): Generate 90 Draft Prospects
+                // Day 230 -> 231 (Enter Draft Round 1): Ensure Complete 90 Draft Prospects
                 currentDay == 230 -> {
-                    if (getDraftProspects(gameId).isEmpty()) {
-                        val prospects = DraftEngine.generateDraftProspects(gameId, 90)
-                        prospects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
-                    }
+                    val existing = getDraftProspectsDirect(db, gameId, game.currentSeason)
+                    val missing = DraftEngine.reconcileDraftClassProspects(
+                        gameId = gameId,
+                        currentSeason = game.currentSeason,
+                        currentMatchday = 230,
+                        existingProspectsForSeason = existing
+                    )
+                    missing.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
                     val draftNews = NewsItem(
                         gameId = gameId,
                         matchday = 231,
@@ -1510,16 +1815,20 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     autoCompleteDraftRoundDirect(db, gameId, round = 1, matchday = 231)
                 }
 
-                // Day 232 -> 233 (Finish Draft Round 2, Trim Bottom 15 Undrafted, Open Free Agency)
+                // Day 232 -> 233 (Finish Draft Round 2, Keep Top 15 Undrafted as UNDRAFTED_FA, Open Free Agency)
                 currentDay == 232 -> {
                     autoCompleteDraftRoundDirect(db, gameId, round = 2, matchday = 232)
 
-                    val undrafted = getDraftProspects(gameId).sortedByDescending { it.value }
-                    if (undrafted.size > 15) {
-                        val toRemove = undrafted.takeLast(15)
-                        toRemove.forEach { p ->
-                            db.delete(DB.TABLE_PLAYER, "id = ?", arrayOf(p.id.toString()))
-                        }
+                    val undrafted = getDraftProspectsDirect(db, gameId, game.currentSeason)
+                    val (keptUndrafted, toRemove) = DraftEngine.partitionUndraftedProspects(undrafted)
+                    keptUndrafted.forEach { p ->
+                        db.execSQL(
+                            "UPDATE ${DB.TABLE_PLAYER} SET playerStatus = ?, draftClassSeason = NULL WHERE id = ?",
+                            arrayOf(PlayerStatus.UNDRAFTED_FA.code, p.id)
+                        )
+                    }
+                    toRemove.forEach { p ->
+                        db.delete(DB.TABLE_PLAYER, "id = ?", arrayOf(p.id.toString()))
                     }
 
                     val faNews = NewsItem(
@@ -1539,12 +1848,28 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
 
                 // CPU Free Agency Validation & New Season Reset (Matchday 234)
                 currentDay >= 234 -> {
+                    resolveDueOffersDirect(db, game, 234, forceResolveAllType = false)
                     val teams = getTeams(gameId)
                     val freeAgents = getFreeAgents(gameId)
                     val rosterMap = teams.associate { it.id to getTeamPlayersDirect(db, it.id) }
                     val signings = FreeAgencyEngine.evaluateCpuSignings(teams, freeAgents, rosterMap, game.userTeamId)
                     signings.forEach { (p, t) ->
-                        db.execSQL("UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ? WHERE id = ?", arrayOf(t.id, p.salary, p.yearsContract, p.id))
+                        if (p.id == 0L) {
+                            insertPlayerDirect(
+                                db,
+                                p.copy(
+                                    gameId = gameId,
+                                    teamId = t.id,
+                                    playerStatus = PlayerStatus.ACTIVE,
+                                    draftClassSeason = null
+                                ).toEntity()
+                            )
+                        } else {
+                            db.execSQL(
+                                "UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ?, playerStatus = 'ACTIVE', draftClassSeason = NULL WHERE id = ?",
+                                arrayOf(t.id, p.salary, p.yearsContract, p.id)
+                            )
+                        }
                     }
 
                     val newSeason = game.currentSeason + 1
@@ -1553,6 +1878,7 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     db.delete(DB.TABLE_PLAYOFF_SERIES, "gameId = ?", arrayOf(gameId.toString()))
                     db.delete(DB.TABLE_NEWS, "gameId = ?", arrayOf(gameId.toString()))
                     db.delete(DB.TABLE_DRAFT_PICK, "gameId = ?", arrayOf(gameId.toString()))
+                    db.delete(DB.TABLE_PENDING_OFFER, "gameId = ?", arrayOf(gameId.toString()))
                     db.execSQL("UPDATE ${DB.TABLE_STANDINGS} SET gamesWon = 0, gamesLost = 0, pointsScored = 0, pointsAllowed = 0 WHERE gameId = ?", arrayOf(gameId.toString()))
 
                     // Recreate fresh Round 1 & Round 2 Draft Picks for the new season
@@ -1598,7 +1924,12 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     val newSchedule = SeasonCalendarEngine.generateSeasonSchedule(gameId, teams)
                     newSchedule.forEach { m -> insertMatchDirect(db, m.toEntity()) }
 
-                    val nextPreviewProspects = DraftEngine.generateDraftProspects(gameId, 90, isPreSeasonPreview = true)
+                    val nextPreviewProspects = DraftEngine.generateDraftProspects(
+                        gameId = gameId,
+                        count = DraftEngine.DRAFT_CLASS_SIZE,
+                        isPreSeasonPreview = true,
+                        draftClassSeason = newSeason
+                    )
                     nextPreviewProspects.forEach { p -> insertPlayerDirect(db, p.toEntity()) }
 
                     val kickoffNews = NewsItem(
@@ -1754,6 +2085,63 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         """)
     }
 
+    private fun findScheduledPlayoffMatchDirect(
+        db: SQLiteDatabase,
+        gameId: Long,
+        matchday: Int,
+        homeId: Long,
+        awayId: Long
+    ): Match? {
+        val cursor = db.rawQuery(
+            "SELECT * FROM ${DB.TABLE_MATCH} WHERE gameId = ? AND matchday = ? AND teamLocalId = ? AND teamVisitorId = ? AND isPlayed = 0 LIMIT 1",
+            arrayOf(gameId.toString(), matchday.toString(), homeId.toString(), awayId.toString())
+        )
+        return cursor.use { c -> if (c.moveToFirst()) cursorToMatch(c).toDomain() else null }
+    }
+
+    private fun preSchedulePlayoffSeriesMatchesDirect(db: SQLiteDatabase, series: PlayoffSeries) {
+        PlayoffsEngine.buildInitialSeriesMatches(series).forEach { m ->
+            val existing = findScheduledPlayoffMatchDirect(db, series.gameId, m.matchday, m.teamLocalId, m.teamVisitorId)
+            if (existing == null) {
+                insertMatchDirect(db, m.toEntity())
+            }
+        }
+    }
+
+    private fun deleteRemainingUnplayedSeriesMatchesDirect(
+        db: SQLiteDatabase,
+        gameId: Long,
+        series: PlayoffSeries,
+        afterMatchday: Int
+    ) {
+        db.delete(
+            DB.TABLE_MATCH,
+            "gameId = ? AND isPlayed = 0 AND matchday > ? AND ((teamLocalId = ? AND teamVisitorId = ?) OR (teamLocalId = ? AND teamVisitorId = ?))",
+            arrayOf(
+                gameId.toString(),
+                afterMatchday.toString(),
+                series.team1Id.toString(),
+                series.team2Id.toString(),
+                series.team2Id.toString(),
+                series.team1Id.toString()
+            )
+        )
+    }
+
+    private fun updatePlayerSkillsDirect(db: android.database.sqlite.SQLiteDatabase, p: Player) {
+        val cv = ContentValues().apply {
+            put("skillPhysique", p.skillPhysique)
+            put("skillBlock", p.skillBlock)
+            put("skillSteal", p.skillSteal)
+            put("skillRebound", p.skillRebound)
+            put("skillPass", p.skillPass)
+            put("skillShotInterior", p.skillShotInterior)
+            put("skillShotExterior", p.skillShotExterior)
+            put("skillShotFree", p.skillShotFree)
+        }
+        db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(p.id.toString()))
+    }
+
     private fun playerToContentValues(p: PlayerEntity): ContentValues = ContentValues().apply {
         put("gameId", p.gameId)
         if (p.teamId != null) put("teamId", p.teamId) else putNull("teamId")
@@ -1777,6 +2165,8 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         put("stateEnergy", p.stateEnergy)
         put("stateForm", p.stateForm)
         put("stateInjury", p.stateInjury)
+        put("playerStatus", p.playerStatus)
+        if (p.draftClassSeason != null) put("draftClassSeason", p.draftClassSeason) else putNull("draftClassSeason")
     }
 
     private fun tacticToContentValues(t: TacticEntity): ContentValues = ContentValues().apply {
@@ -1904,7 +2294,17 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         skillShotFree = c.getInt(c.getColumnIndexOrThrow("skillShotFree")),
         stateEnergy = c.getInt(c.getColumnIndexOrThrow("stateEnergy")),
         stateForm = c.getInt(c.getColumnIndexOrThrow("stateForm")),
-        stateInjury = c.getInt(c.getColumnIndexOrThrow("stateInjury"))
+        stateInjury = c.getInt(c.getColumnIndexOrThrow("stateInjury")),
+        playerStatus = run {
+            val statusIdx = c.getColumnIndex("playerStatus")
+            val teamVal = if (c.isNull(c.getColumnIndexOrThrow("teamId"))) null else c.getLong(c.getColumnIndexOrThrow("teamId"))
+            if (statusIdx >= 0 && !c.isNull(statusIdx)) c.getString(statusIdx)
+            else if (teamVal != null && teamVal > 0L) "ACTIVE" else "FREE_AGENT"
+        },
+        draftClassSeason = run {
+            val seasonIdx = c.getColumnIndex("draftClassSeason")
+            if (seasonIdx >= 0 && !c.isNull(seasonIdx)) c.getInt(seasonIdx) else null
+        }
     )
 
     private fun cursorToTactic(c: Cursor): TacticEntity = TacticEntity(

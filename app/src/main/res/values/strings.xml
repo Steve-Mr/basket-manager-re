@@ -413,6 +413,12 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="offseason_phase_free_agency">Offseason: Free Agency</string>
     <string name="offseason_phase_kickoff">Offseason: Season Kickoff</string>
     <string name="bird_rights_note">Bird Rights (+20% Cap)</string>
+    <string name="err_renewal_exceeds_bird_cap">Offer exceeds your 120% Bird Rights cap room (only minimum contracts under $1.0M are allowed above the limit).</string>
+    <string name="pending_offers_header">Pending Offers (%1$d)</string>
+    <string name="button_withdraw">Withdraw</string>
+    <string name="offer_resolves_day">Decision Day %1$d</string>
+    <string name="offer_pending_badge">Pending Offer • Day %1$d</string>
+    <string name="offer_cooldown_badge">Cooldown until Day %1$d</string>
     <string name="injured_days_short">Injured %1$sd</string>
     <string name="sore_short">Sore</string>
     <string name="empty_slot">Empty</string>
@@ -420,6 +426,9 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="saved_games_empty">No saved games. Tap New game to start.</string>
     <string name="draft_scouting_title">Season %1$s Draft Class</string>
     <string name="draft_scouting_subtitle">Upcoming prospects (age +1 on Day 226 before Draft)</string>
+    <string name="draft_offseason_complete_title">Season %1$s Draft Complete</string>
+    <string name="draft_offseason_complete_subtitle">60 rookies drafted • Top 15 undrafted entered Free Agency</string>
+    <string name="draft_offseason_empty_note">This season\'s draft has concluded. Next season\'s 90-player draft class will be revealed on Season Tip-Off.</string>
     <string name="playoff_stage_regular">Regular Season</string>
     <string name="playoff_stage_projected">Scheduled / Projected</string>
     <string name="playoff_if_necessary">If Necessary</string>

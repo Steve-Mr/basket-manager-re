@@ -43,14 +43,17 @@ enum class DraftArchetype(
     PLAYMAKING_CENTER(Position.CENTER, "Playmaking Center", mapOf(5 to 10, 6 to 5, 4 to 5, 7 to -5, 3 to -6));
 
     companion object {
-        fun randomFor(pos: Position): DraftArchetype {
+        fun randomFor(pos: Position, random: Random = Random.Default): DraftArchetype {
             val candidates = entries.filter { it.position == pos }
-            return if (candidates.isNotEmpty()) candidates.random() else THREE_AND_D_WING
+            return if (candidates.isNotEmpty()) candidates.random(random) else THREE_AND_D_WING
         }
     }
 }
 
 object DraftEngine {
+
+    const val DRAFT_CLASS_SIZE = 90
+    const val MAX_UNDRAFTED_KEPT = 15
 
     /**
      * Balanced rookie baseline by position (decoupled from [Player.getBaseOfPosition]).
@@ -87,34 +90,47 @@ object DraftEngine {
 
     fun generateDraftProspects(
         gameId: Long,
-        count: Int = 90,
-        isPreSeasonPreview: Boolean = false
+        count: Int = DRAFT_CLASS_SIZE,
+        isPreSeasonPreview: Boolean = false,
+        draftClassSeason: Int? = null,
+        random: Random = Random.Default
     ): List<Player> {
         val prospects = mutableListOf<Player>()
         for (i in 0 until count) {
-            val isSpecial = (i < 2 && Random.nextInt(20) == 0)
-            val pos1 = Position.fromId(Random.nextInt(1, 6))
-            val pos2 = if (Random.nextInt(5) < 2) {
+            val isSpecial = (i < 2 && random.nextInt(20) == 0)
+            val pos1 = Position.fromId(random.nextInt(1, 6))
+            val pos2 = if (random.nextInt(5) < 2) {
                 when (pos1) {
                     Position.POINT_GUARD -> Position.SHOOTING_GUARD
-                    Position.SHOOTING_GUARD -> if (Random.nextBoolean()) Position.POINT_GUARD else Position.SMALL_FORWARD
-                    Position.SMALL_FORWARD -> if (Random.nextBoolean()) Position.SHOOTING_GUARD else Position.POWER_FORWARD
-                    Position.POWER_FORWARD -> if (Random.nextBoolean()) Position.SMALL_FORWARD else Position.CENTER
+                    Position.SHOOTING_GUARD -> if (random.nextBoolean()) Position.POINT_GUARD else Position.SMALL_FORWARD
+                    Position.SMALL_FORWARD -> if (random.nextBoolean()) Position.SHOOTING_GUARD else Position.POWER_FORWARD
+                    Position.POWER_FORWARD -> if (random.nextBoolean()) Position.SMALL_FORWARD else Position.CENTER
                     Position.CENTER -> Position.POWER_FORWARD
                     else -> Position.NONE
                 }
             } else Position.NONE
 
-            val potential = if (isSpecial) 10 else Random.nextInt(3, 10)
-            val draftAge = if (isSpecial) 18 else Random.nextInt(18, 22)
+            val potential = if (isSpecial) {
+                10
+            } else {
+                when (random.nextInt(100)) {
+                    in 0..9 -> 4
+                    in 10..29 -> 5
+                    in 30..57 -> 6
+                    in 58..81 -> 7
+                    in 82..94 -> 8
+                    else -> 9
+                }
+            }
+            val draftAge = if (isSpecial) 18 else random.nextInt(18, 22)
             val age = if (isPreSeasonPreview) draftAge - 1 else draftAge
             val baseBonus = if (isSpecial) 16 else (potential * 2)
-            val archetype = DraftArchetype.randomFor(pos1)
+            val archetype = DraftArchetype.randomFor(pos1, random)
 
             val name = if (isSpecial) {
-                getSpecialProspectName(pos1)
+                getSpecialProspectName(pos1, random)
             } else {
-                ProceduralNames.getRandomFullName()
+                ProceduralNames.getRandomFullName(random)
             }
 
             fun genSkill(skillType: Int): Int {
@@ -124,7 +140,7 @@ object DraftEngine {
                 } else {
                     archetype.offsets[skillType] ?: 0
                 }
-                return (base + offset + baseBonus + Random.nextInt(15, 30)).coerceIn(40, 95)
+                return (base + offset + baseBonus + random.nextInt(15, 30)).coerceIn(40, 95)
             }
 
             prospects.add(
@@ -137,7 +153,7 @@ object DraftEngine {
                     potential = potential,
                     yearsContract = 0,
                     salary = 0,
-                    loyalty = Random.nextInt(1, 6),
+                    loyalty = random.nextInt(1, 6),
                     yearsExperience = 0,
                     positionFirst = pos1,
                     positionSecond = pos2,
@@ -150,15 +166,64 @@ object DraftEngine {
                     skillShotExterior = genSkill(7),
                     skillShotFree = genSkill(8),
                     stateEnergy = 99,
-                    stateForm = Random.nextInt(40, 75),
-                    stateInjury = 0
+                    stateForm = random.nextInt(40, 75),
+                    stateInjury = 0,
+                    playerStatus = PlayerStatus.DRAFT_PROSPECT,
+                    draftClassSeason = draftClassSeason
                 )
             )
         }
         return prospects.sortedByDescending { it.overallRating }
     }
 
-    fun calculateRookieSalary(round: Int, pick: Int): Pair<Int, Int> {
+    fun reconcileDraftClassProspects(
+        gameId: Long,
+        currentSeason: Int,
+        currentMatchday: Int,
+        existingProspectsForSeason: List<Player>,
+        remainingPicksCount: Int = 60,
+        random: Random = Random.Default
+    ): List<Player> {
+        val missingCount = when {
+            currentMatchday < 231 -> (DRAFT_CLASS_SIZE - existingProspectsForSeason.size).coerceAtLeast(0)
+            currentMatchday in 231..232 -> {
+                if (remainingPicksCount <= 0) 0
+                else {
+                    val draftedCount = (60 - remainingPicksCount).coerceAtLeast(0)
+                    val expectedRemaining = (DRAFT_CLASS_SIZE - draftedCount).coerceAtLeast(0)
+                    (expectedRemaining - existingProspectsForSeason.size).coerceAtLeast(0)
+                }
+            }
+            else -> 0
+        }
+        if (missingCount <= 0) return emptyList()
+        val isPreSeason = currentMatchday < 226
+        return generateDraftProspects(
+            gameId = gameId,
+            count = missingCount,
+            isPreSeasonPreview = isPreSeason,
+            draftClassSeason = currentSeason,
+            random = random
+        )
+    }
+
+    fun partitionUndraftedProspects(
+        undrafted: List<Player>,
+        maxKept: Int = MAX_UNDRAFTED_KEPT
+    ): Pair<List<Player>, List<Player>> {
+        val sorted = undrafted.sortedByDescending { it.value }
+        val kept = sorted.take(maxKept).map {
+            it.copy(playerStatus = PlayerStatus.UNDRAFTED_FA, draftClassSeason = null)
+        }
+        val deleted = sorted.drop(maxKept)
+        return kept to deleted
+    }
+
+    fun calculateRookieSalary(
+        round: Int,
+        pick: Int,
+        random: Random = Random.Default
+    ): Pair<Int, Int> {
         // Returns Pair(Salary, YearsContract)
         if (round == 1) {
             val salary = when (pick) {
@@ -196,19 +261,20 @@ object DraftEngine {
             return salary to 4
         } else {
             val salary = (305_000 - (pick * 5_000)).coerceAtLeast(150_000)
-            return salary to Random.nextInt(2, 4)
+            return salary to random.nextInt(2, 4)
         }
     }
 
     fun cpuSelectProspect(
         teamRoster: List<Player>,
         availableProspects: List<Player>,
-        pickPosition: Int
+        pickPosition: Int,
+        random: Random = Random.Default
     ): Player {
         if (availableProspects.isEmpty()) throw IllegalStateException("No available draft prospects")
         if (pickPosition <= 3) {
             val topPool = availableProspects.take(3)
-            return topPool.random()
+            return topPool.random(random)
         }
 
         // Check if team has positions with <= 1 player
@@ -223,30 +289,33 @@ object DraftEngine {
             return matchingNeed
         }
 
-        return candidatePool.take(3).random()
+        return candidatePool.take(3).random(random)
     }
 
-    fun calculateDraftOrder(standings: List<StandingsItem>): List<Long> {
+    fun calculateDraftOrder(
+        standings: List<StandingsItem>,
+        random: Random = Random.Default
+    ): List<Long> {
         val sorted = standings.sortedBy { it.gamesWon }
         val nonPlayoff = sorted.take(14).map { it.teamId }
         val playoff = sorted.drop(14).map { it.teamId }
 
-        val b1 = nonPlayoff.subList(0, minOf(4, nonPlayoff.size)).shuffled()
-        val b2 = if (nonPlayoff.size > 4) nonPlayoff.subList(4, minOf(8, nonPlayoff.size)).shuffled() else emptyList()
-        val b3 = if (nonPlayoff.size > 8) nonPlayoff.subList(8, minOf(12, nonPlayoff.size)).shuffled() else emptyList()
-        val b4 = if (nonPlayoff.size > 12) nonPlayoff.subList(12, nonPlayoff.size).shuffled() else emptyList()
+        val b1 = nonPlayoff.subList(0, minOf(4, nonPlayoff.size)).shuffled(random)
+        val b2 = if (nonPlayoff.size > 4) nonPlayoff.subList(4, minOf(8, nonPlayoff.size)).shuffled(random) else emptyList()
+        val b3 = if (nonPlayoff.size > 8) nonPlayoff.subList(8, minOf(12, nonPlayoff.size)).shuffled(random) else emptyList()
+        val b4 = if (nonPlayoff.size > 12) nonPlayoff.subList(12, nonPlayoff.size).shuffled(random) else emptyList()
 
         return b1 + b2 + b3 + b4 + playoff
     }
 
-    private fun getSpecialProspectName(pos: Position): String {
+    private fun getSpecialProspectName(pos: Position, random: Random): String {
         return when (pos) {
-            Position.POINT_GUARD -> listOf("Magic Johnson", "Allen Iverson", "John Stockton", "Isiah Thomas", "Oscar Robertson").random()
-            Position.SHOOTING_GUARD -> listOf("Michael Jordan", "Kobe Bryant", "Dwyane Wade", "Reggie Miller", "Pete Maravich").random()
-            Position.SMALL_FORWARD -> listOf("Larry Bird", "Scottie Pippen", "Julius Erving", "Dominique Wilkins", "Len Bias").random()
-            Position.POWER_FORWARD -> listOf("Charles Barkley", "Karl Malone", "Kevin McHale", "Tim Duncan", "Dennis Rodman").random()
-            Position.CENTER -> listOf("Shaquille O'Neal", "Hakeem Olajuwon", "Wilt Chamberlain", "Kareem Abdul-Jabbar", "Bill Russell").random()
-            else -> ProceduralNames.getRandomFullName()
+            Position.POINT_GUARD -> listOf("Magic Johnson", "Allen Iverson", "John Stockton", "Isiah Thomas", "Oscar Robertson").random(random)
+            Position.SHOOTING_GUARD -> listOf("Michael Jordan", "Kobe Bryant", "Dwyane Wade", "Reggie Miller", "Pete Maravich").random(random)
+            Position.SMALL_FORWARD -> listOf("Larry Bird", "Scottie Pippen", "Julius Erving", "Dominique Wilkins", "Len Bias").random(random)
+            Position.POWER_FORWARD -> listOf("Charles Barkley", "Karl Malone", "Kevin McHale", "Tim Duncan", "Dennis Rodman").random(random)
+            Position.CENTER -> listOf("Shaquille O'Neal", "Hakeem Olajuwon", "Wilt Chamberlain", "Kareem Abdul-Jabbar", "Bill Russell").random(random)
+            else -> ProceduralNames.getRandomFullName(random)
         }
     }
 }

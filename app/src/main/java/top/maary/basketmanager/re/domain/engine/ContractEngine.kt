@@ -6,6 +6,25 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 object ContractEngine {
+    const val MIN_CONTRACT_EXCEPTION = 1_000_000
+    const val BIRD_RIGHTS_CAP_MULTIPLIER = 1.20
+
+    fun calculateRenewalCapAvailable(
+        salaryCap: Int,
+        roster: List<Player>,
+        targetPlayerId: Long
+    ): Int {
+        val birdCap = (salaryCap * BIRD_RIGHTS_CAP_MULTIPLIER).toInt()
+        val otherCommitted = roster
+            .filter { it.id != targetPlayerId && it.yearsContract > 0 }
+            .sumOf { it.salary }
+        return birdCap - otherCommitted
+    }
+
+    fun canAffordRenewal(offeredSalary: Int, renewalCapAvailable: Int): Boolean {
+        return offeredSalary < MIN_CONTRACT_EXCEPTION || offeredSalary <= renewalCapAvailable
+    }
+
     fun calculateMarketDemandSalary(
         player: Player,
         isHomeTeamRenewal: Boolean = true
@@ -43,7 +62,8 @@ object ContractEngine {
         player: Player,
         offeredSalary: Int,
         offeredYears: Int,
-        isHomeTeamRenewal: Boolean = true
+        isHomeTeamRenewal: Boolean = true,
+        random: Random = Random.Default
     ): Pair<Boolean, String> {
         val (marketBase, openMarket) = calculateMarketDemandSalary(player, isHomeTeamRenewal)
         val ratio = offeredSalary.toDouble() / marketBase.toDouble()
@@ -57,7 +77,7 @@ object ContractEngine {
             else -> 0
         }
 
-        val roll = Random.nextInt(0, 10)
+        val roll = random.nextInt(0, 10)
         val loyaltyPenalty = if (isExtension && player.loyalty <= 2) 1 else 0
         val threshold = (player.loyalty + tier - loyaltyPenalty).coerceIn(1, 9)
         val accepted = roll < threshold
