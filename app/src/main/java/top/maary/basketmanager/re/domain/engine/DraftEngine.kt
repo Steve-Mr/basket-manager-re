@@ -52,6 +52,9 @@ enum class DraftArchetype(
 
 object DraftEngine {
 
+    const val DRAFT_CLASS_SIZE = 90
+    const val MAX_UNDRAFTED_KEPT = 15
+
     /**
      * Balanced rookie baseline by position (decoupled from [Player.getBaseOfPosition]).
      */
@@ -87,8 +90,9 @@ object DraftEngine {
 
     fun generateDraftProspects(
         gameId: Long,
-        count: Int = 90,
-        isPreSeasonPreview: Boolean = false
+        count: Int = DRAFT_CLASS_SIZE,
+        isPreSeasonPreview: Boolean = false,
+        draftClassSeason: Int? = null
     ): List<Player> {
         val prospects = mutableListOf<Player>()
         for (i in 0 until count) {
@@ -151,11 +155,54 @@ object DraftEngine {
                     skillShotFree = genSkill(8),
                     stateEnergy = 99,
                     stateForm = Random.nextInt(40, 75),
-                    stateInjury = 0
+                    stateInjury = 0,
+                    playerStatus = PlayerStatus.DRAFT_PROSPECT,
+                    draftClassSeason = draftClassSeason
                 )
             )
         }
         return prospects.sortedByDescending { it.overallRating }
+    }
+
+    fun reconcileDraftClassProspects(
+        gameId: Long,
+        currentSeason: Int,
+        currentMatchday: Int,
+        existingProspectsForSeason: List<Player>,
+        remainingPicksCount: Int = 60
+    ): List<Player> {
+        val missingCount = when {
+            currentMatchday < 231 -> (DRAFT_CLASS_SIZE - existingProspectsForSeason.size).coerceAtLeast(0)
+            currentMatchday in 231..232 -> {
+                if (remainingPicksCount <= 0) 0
+                else {
+                    val draftedCount = (60 - remainingPicksCount).coerceAtLeast(0)
+                    val expectedRemaining = (DRAFT_CLASS_SIZE - draftedCount).coerceAtLeast(0)
+                    (expectedRemaining - existingProspectsForSeason.size).coerceAtLeast(0)
+                }
+            }
+            else -> 0
+        }
+        if (missingCount <= 0) return emptyList()
+        val isPreSeason = currentMatchday < 226
+        return generateDraftProspects(
+            gameId = gameId,
+            count = missingCount,
+            isPreSeasonPreview = isPreSeason,
+            draftClassSeason = currentSeason
+        )
+    }
+
+    fun partitionUndraftedProspects(
+        undrafted: List<Player>,
+        maxKept: Int = MAX_UNDRAFTED_KEPT
+    ): Pair<List<Player>, List<Player>> {
+        val sorted = undrafted.sortedByDescending { it.value }
+        val kept = sorted.take(maxKept).map {
+            it.copy(playerStatus = PlayerStatus.UNDRAFTED_FA, draftClassSeason = null)
+        }
+        val deleted = sorted.drop(maxKept)
+        return kept to deleted
     }
 
     fun calculateRookieSalary(round: Int, pick: Int): Pair<Int, Int> {

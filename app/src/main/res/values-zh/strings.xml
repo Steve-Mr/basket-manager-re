@@ -418,6 +418,9 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="saved_games_empty">暫無存檔，點擊「新遊戲」開始。</string>
     <string name="draft_scouting_title">第 %1$s 賽季選秀新秀名單</string>
     <string name="draft_scouting_subtitle">預覽本季末參選新秀（第226日將自動長一歲）</string>
+    <string name="draft_offseason_complete_title">第 %1$s 賽季選秀已完成</string>
+    <string name="draft_offseason_complete_subtitle">60 名新秀已獲選 • 前 15 名落選者進入自由市場</string>
+    <string name="draft_offseason_empty_note">本賽季選秀已結束。下賽季 90 人新秀參選名單將於新賽季開賽日公布。</string>
     <string name="playoff_stage_regular">常規賽</string>
     <string name="playoff_stage_projected">預計對陣</string>
     <string name="playoff_if_necessary">如有需要</string>

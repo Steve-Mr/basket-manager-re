@@ -200,20 +200,12 @@ fun HomeShell(
         }
         if (currentMatchday in 231..232 && !skipOffseasonChecks) {
             val round = if (currentMatchday == 231) 1 else 2
-            val hasPendingPick = draftPicks.any { it.round == round && it.currentTeamId == userTeamId && it.position != null }
-            // Only warn if draft prospects remain and user still holds an unpicked pick
-            if (hasPendingPick && draftProspects.isNotEmpty()) {
-                val totalPicked = 90 - draftProspects.size
-                val roundOffset = if (round == 1) 0 else 30
-                val hasUnpickedUserPick = draftPicks.any {
-                    it.round == round &&
-                        it.currentTeamId == userTeamId &&
-                        (it.position ?: 99) + roundOffset > totalPicked
-                }
-                if (hasUnpickedUserPick) {
-                    showDraftWarningDialog = true
-                    return
-                }
+            val hasUnpickedUserPick = draftPicks.any {
+                it.round == round && it.currentTeamId == userTeamId
+            }
+            if (hasUnpickedUserPick && draftProspects.isNotEmpty()) {
+                showDraftWarningDialog = true
+                return
             }
         }
         if (currentMatchday >= 233 && !skipOffseasonChecks) {

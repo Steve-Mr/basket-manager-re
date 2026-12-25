@@ -26,7 +26,9 @@ fun PlayerEntity.toDomain(): Player = Player(
     skillShotFree = skillShotFree,
     stateEnergy = stateEnergy,
     stateForm = stateForm,
-    stateInjury = stateInjury
+    stateInjury = stateInjury,
+    playerStatus = PlayerStatus.fromCode(playerStatus, teamId != null && teamId > 0L),
+    draftClassSeason = draftClassSeason
 )
 
 fun Player.toEntity(): PlayerEntity = PlayerEntity(
@@ -52,7 +54,9 @@ fun Player.toEntity(): PlayerEntity = PlayerEntity(
     skillShotFree = skillShotFree,
     stateEnergy = stateEnergy,
     stateForm = stateForm,
-    stateInjury = stateInjury
+    stateInjury = stateInjury,
+    playerStatus = playerStatus.code,
+    draftClassSeason = draftClassSeason
 )
 
 fun TeamEntity.toDomain(): Team = Team(

@@ -195,18 +195,17 @@ object PlayerDevelopmentEngine {
         }
 
         for (player in players) {
-            // Upcoming draft class prospects generated at season start (17..20) age +1 to 18..21 for Draft, never retiring or gaining pro experience
-            val isUpcomingDraftProspect = player.teamId == null &&
-                player.yearsContract == 0 &&
-                player.yearsExperience == 0 &&
-                player.age <= 21
+            // Upcoming draft class prospects age +1 before Draft, never retiring or gaining pro experience
+            val isUpcomingDraftProspect = player.playerStatus == PlayerStatus.DRAFT_PROSPECT
             if (isUpcomingDraftProspect) {
                 active.add(
                     player.copy(
                         age = player.age + 1,
                         stateEnergy = 99,
                         stateForm = Random.nextInt(40, 70),
-                        stateInjury = 0
+                        stateInjury = 0,
+                        playerStatus = PlayerStatus.DRAFT_PROSPECT,
+                        draftClassSeason = player.draftClassSeason
                     )
                 )
                 continue

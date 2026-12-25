@@ -3,6 +3,20 @@ package top.maary.basketmanager.re.domain.model
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+enum class PlayerStatus(val code: String) {
+    ACTIVE("ACTIVE"),
+    FREE_AGENT("FREE_AGENT"),
+    DRAFT_PROSPECT("DRAFT_PROSPECT"),
+    UNDRAFTED_FA("UNDRAFTED_FA");
+
+    companion object {
+        fun fromCode(code: String?, hasTeam: Boolean): PlayerStatus {
+            return entries.find { it.code.equals(code, ignoreCase = true) }
+                ?: if (hasTeam) ACTIVE else FREE_AGENT
+        }
+    }
+}
+
 data class Player(
     val id: Long = 0,
     val gameId: Long = 0,
@@ -26,7 +40,9 @@ data class Player(
     val skillShotFree: Int,
     val stateEnergy: Int = 99, // 0..99
     val stateForm: Int = 50, // 0..99
-    val stateInjury: Int = 0 // 0 = healthy, -1 = sore, >0 = days left
+    val stateInjury: Int = 0, // 0 = healthy, -1 = sore, >0 = days left
+    val playerStatus: PlayerStatus = if (teamId != null) PlayerStatus.ACTIVE else PlayerStatus.FREE_AGENT,
+    val draftClassSeason: Int? = null
 ) {
     val shortName: String
         get() {

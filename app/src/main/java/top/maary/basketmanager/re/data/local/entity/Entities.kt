@@ -45,7 +45,9 @@ data class PlayerEntity(
     val skillShotFree: Int,
     val stateEnergy: Int,
     val stateForm: Int,
-    val stateInjury: Int
+    val stateInjury: Int,
+    val playerStatus: String = if (teamId != null) "ACTIVE" else "FREE_AGENT",
+    val draftClassSeason: Int? = null
 )
 
 data class TacticEntity(

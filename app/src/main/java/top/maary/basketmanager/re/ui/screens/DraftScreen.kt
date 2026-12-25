@@ -35,6 +35,7 @@ fun DraftScreen(
     val currentSeason = game?.currentSeason ?: 1
     val currentDay = game?.currentMatchday ?: 1
     val isLiveDraft = currentDay in 231..232
+    val isPostDraftOffseason = currentDay >= 233
     val round = if (currentDay <= 231) 1 else 2
     val userTeamId = userTeam?.id ?: -1L
     val teamMap = remember(allTeams) { allTeams.associateBy { it.id } }
@@ -55,14 +56,11 @@ fun DraftScreen(
         else prospects.filter { it.positionFirst == positionFilter || it.positionSecond == positionFilter }
     }
 
-    val totalPicked = (90 - prospects.size).coerceAtLeast(0)
     val roundPicks = remember(draftPicks, round) {
         draftPicks.filter { it.round == round }.sortedBy { it.position ?: 99 }
     }
-    val roundOffset = if (round == 1) 0 else 30
-    val currentPick = remember(roundPicks, totalPicked, roundOffset, isLiveDraft) {
-        if (!isLiveDraft) null
-        else roundPicks.firstOrNull { (it.position ?: 99) + roundOffset > totalPicked }
+    val currentPick = remember(roundPicks, isLiveDraft) {
+        if (!isLiveDraft) null else roundPicks.firstOrNull()
     }
     val isUserTurn = isLiveDraft && currentPick != null && currentPick.currentTeamId == userTeamId
 
@@ -83,7 +81,18 @@ fun DraftScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    if (!isLiveDraft) {
+                    if (isPostDraftOffseason) {
+                        Text(
+                            text = stringResource(R.string.draft_offseason_complete_title, currentSeason),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.draft_offseason_complete_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (!isLiveDraft) {
                         Text(
                             text = stringResource(R.string.draft_scouting_title, currentSeason),
                             style = MaterialTheme.typography.titleSmall,
@@ -169,6 +178,20 @@ fun DraftScreen(
         }
         HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
 
+        if (isPostDraftOffseason) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.draft_offseason_empty_note),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
         // Prospects List (faithful to spinner_draft.xml)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(filteredProspects) { idx, prospect ->
@@ -233,6 +256,7 @@ fun DraftScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 }
             }
+        }
         }
     }
 

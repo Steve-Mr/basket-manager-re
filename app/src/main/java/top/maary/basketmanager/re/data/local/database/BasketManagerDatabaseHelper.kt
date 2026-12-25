@@ -10,7 +10,7 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         const val DATABASE_NAME = "basket_manager_re.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         const val TABLE_GAME_SESSION = "game_session"
         const val TABLE_TEAM = "team"
@@ -76,7 +76,9 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
                 skillShotFree INTEGER NOT NULL,
                 stateEnergy INTEGER NOT NULL DEFAULT 99,
                 stateForm INTEGER NOT NULL DEFAULT 50,
-                stateInjury INTEGER NOT NULL DEFAULT 0
+                stateInjury INTEGER NOT NULL DEFAULT 0,
+                playerStatus TEXT NOT NULL DEFAULT 'ACTIVE',
+                draftClassSeason INTEGER
             )
         """)
 
@@ -226,23 +228,62 @@ class BasketManagerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, 
 
         // Create Indices for fast querying
         db.execSQL("CREATE INDEX idx_player_game_team ON $TABLE_PLAYER (gameId, teamId)")
+        db.execSQL("CREATE INDEX idx_player_game_status ON $TABLE_PLAYER (gameId, playerStatus, draftClassSeason)")
         db.execSQL("CREATE INDEX idx_match_game_day ON $TABLE_MATCH (gameId, matchday)")
         db.execSQL("CREATE INDEX idx_match_result_game ON $TABLE_MATCH_RESULT (gameId, playerId)")
         db.execSQL("CREATE INDEX idx_news_game_day ON $TABLE_NEWS (gameId, matchday)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_GAME_SESSION")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_TEAM")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_PLAYER")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_TACTIC")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_MATCH")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_MATCH_RESULT")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_STANDINGS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_PLAYOFF_SERIES")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_NEWS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_DRAFT_PICK")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_CHALLENGE")
-        onCreate(db)
+        if (oldVersion < 2) {
+            migrateV1ToV2(db)
+        }
+    }
+
+    private fun migrateV1ToV2(db: SQLiteDatabase) {
+        val existingCols = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info($TABLE_PLAYER)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0) existingCols.add(c.getString(nameIdx))
+            }
+        }
+        if ("playerStatus" !in existingCols) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYER ADD COLUMN playerStatus TEXT NOT NULL DEFAULT 'ACTIVE'")
+        }
+        if ("draftClassSeason" !in existingCols) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYER ADD COLUMN draftClassSeason INTEGER")
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_player_game_status ON $TABLE_PLAYER (gameId, playerStatus, draftClassSeason)")
+
+        // Backfill explicit identities without deleting any existing save data
+        db.execSQL("UPDATE $TABLE_PLAYER SET playerStatus = 'ACTIVE', draftClassSeason = NULL WHERE teamId IS NOT NULL AND teamId > 0")
+        db.execSQL("UPDATE $TABLE_PLAYER SET playerStatus = 'FREE_AGENT', draftClassSeason = NULL WHERE teamId IS NULL OR teamId = 0")
+
+        val sessions = mutableListOf<Triple<Long, Int, Int>>()
+        db.rawQuery("SELECT id, currentSeason, currentMatchday FROM $TABLE_GAME_SESSION", null).use { c ->
+            while (c.moveToNext()) {
+                sessions.add(Triple(c.getLong(0), c.getInt(1), c.getInt(2)))
+            }
+        }
+
+        sessions.forEach { (gameId, currentSeason, currentMatchday) ->
+            val candidateCount = db.rawQuery(
+                "SELECT COUNT(*) FROM $TABLE_PLAYER WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND yearsContract = 0 AND yearsExperience = 0 AND age <= 21 AND name != 'Sarid Bhullar'",
+                arrayOf(gameId.toString())
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+            if (currentMatchday < 233 && candidateCount >= 30) {
+                db.execSQL(
+                    "UPDATE $TABLE_PLAYER SET playerStatus = 'DRAFT_PROSPECT', draftClassSeason = ? WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND yearsContract = 0 AND yearsExperience = 0 AND age <= 21 AND name != 'Sarid Bhullar'",
+                    arrayOf(currentSeason, gameId)
+                )
+            } else if (candidateCount > 0) {
+                db.execSQL(
+                    "UPDATE $TABLE_PLAYER SET playerStatus = 'UNDRAFTED_FA', draftClassSeason = NULL WHERE gameId = ? AND (teamId IS NULL OR teamId = 0) AND yearsContract = 0 AND yearsExperience = 0 AND age <= 21 AND name != 'Sarid Bhullar'",
+                    arrayOf(gameId)
+                )
+            }
+        }
     }
 }
