@@ -410,6 +410,12 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="offseason_phase_free_agency">休賽期：自由市場</string>
     <string name="offseason_phase_kickoff">休賽期：新賽季準備</string>
     <string name="bird_rights_note">伯德條款 (+20% 上限)</string>
+    <string name="err_renewal_exceeds_bird_cap">報價超過 120% 伯德條款上限（超出上限時僅允許低於 100 萬的底薪合約）。</string>
+    <string name="pending_offers_header">待處理報價（%1$d）</string>
+    <string name="button_withdraw">撤回</string>
+    <string name="offer_resolves_day">第 %1$d 日答覆</string>
+    <string name="offer_pending_badge">已報價 • 第 %1$d 日答覆</string>
+    <string name="offer_cooldown_badge">冷卻中（第 %1$d 日可再報價）</string>
     <string name="injured_days_short">傷停 %1$s天</string>
     <string name="sore_short">輕傷</string>
     <string name="empty_slot">空缺</string>
@@ -417,6 +423,9 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="saved_games_empty">暫無存檔，點擊「新遊戲」開始。</string>
     <string name="draft_scouting_title">第 %1$s 賽季選秀新秀名單</string>
     <string name="draft_scouting_subtitle">預覽本季末參選新秀（第226日將自動長一歲）</string>
+    <string name="draft_offseason_complete_title">第 %1$s 賽季選秀已完成</string>
+    <string name="draft_offseason_complete_subtitle">60 名新秀已獲選 • 前 15 名落選者進入自由市場</string>
+    <string name="draft_offseason_empty_note">本賽季選秀已結束。下賽季 90 人新秀參選名單將於新賽季開賽日公布。</string>
     <string name="playoff_stage_regular">常規賽</string>
     <string name="playoff_stage_projected">預計對陣</string>
     <string name="playoff_if_necessary">如有需要</string>
@@ -433,4 +442,23 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="select_position_dialog_title">選擇位置</string>
     <string name="assign_lineup_slot_title">指派陣容位置</string>
     <string name="tap_player_details_hint">點擊球員可查看能力與統計</string>
+    <string name="select_team_roster_preview">陣容預覽（%1$d人）</string>
+    <string name="select_team_confirm_button">選擇此隊</string>
+    <string name="select_team_payroll_summary">工資帽：%1$s • 總薪資：%2$s • 空間：%3$s</string>
+    <string name="scout_report_title">球探報告</string>
+    <string name="scout_accuracy_label">準確度 %1$d%%</string>
+    <string name="scout_archetype_label">類型：%1$s</string>
+    <string name="scout_est_overall">預估總評</string>
+    <string name="scout_draft_player">選中此球員</string>
+    <string name="scout_close">關閉</string>
+    <string name="renewals_section_expiring">到期合約（%1$d人）</string>
+    <string name="renewals_section_expiring_note">剩餘 0 年 • 須於第 230 日前決定，否則離隊</string>
+    <string name="renewals_section_extensions">可選提前續約（%1$d人）</string>
+    <string name="renewals_section_extensions_note">剩餘 1 年 • 下季仍在陣中，新薪資將覆蓋下季薪資</string>
+    <string name="offer_attempts_left">剩餘 %1$d/%2$d 次機會</string>
+    <string name="offer_talks_ended">談判已結束</string>
+    <string name="offer_paused_day">暫停至第 %1$d 日</string>
+    <string name="offer_preferred_term">偏好年限：%1$d-%2$d 年</string>
+    <string name="offer_extension_overwrite_note">接受後新薪資將立即覆蓋下賽季薪資。</string>
+    <string name="offer_negotiation_attempts">剩餘談判次數：%1$d / %2$d</string>
 </resources>

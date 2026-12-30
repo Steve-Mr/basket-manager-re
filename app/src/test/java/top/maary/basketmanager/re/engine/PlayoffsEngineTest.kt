@@ -118,4 +118,85 @@ class PlayoffsEngineTest {
         assertEquals(2, updated.team2Wins)
         assertEquals(100L, updated.winnerTeamId)
     }
+
+    @Test
+    fun testUpsetEightSeedDoesNotInheritOneSeedHomeCourt() {
+        val standings = listOf(
+            StandingsItem(teamId = 1L, teamName = "E1", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 62, gamesLost = 20, pointsScored = 8500, pointsAllowed = 7800),
+            StandingsItem(teamId = 2L, teamName = "E2", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 56, gamesLost = 26, pointsScored = 8300, pointsAllowed = 7900),
+            StandingsItem(teamId = 3L, teamName = "E3", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 54, gamesLost = 28, pointsScored = 8200, pointsAllowed = 7900),
+            StandingsItem(teamId = 4L, teamName = "E4", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 50, gamesLost = 32, pointsScored = 8100, pointsAllowed = 7950),
+            StandingsItem(teamId = 5L, teamName = "E5", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 48, gamesLost = 34, pointsScored = 8050, pointsAllowed = 8000),
+            StandingsItem(teamId = 6L, teamName = "E6", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 46, gamesLost = 36, pointsScored = 8000, pointsAllowed = 8050),
+            StandingsItem(teamId = 7L, teamName = "E7", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 44, gamesLost = 38, pointsScored = 7950, pointsAllowed = 8100),
+            StandingsItem(teamId = 8L, teamName = "E8", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 42, gamesLost = 40, pointsScored = 7900, pointsAllowed = 8150)
+        )
+        val westStandings = (9..16).map { idx ->
+            StandingsItem(teamId = idx.toLong(), teamName = "W${idx - 8}", conference = Conference.WEST, division = Division.W3_PACIFIC, gamesWon = 62 - (idx - 9) * 2, gamesLost = 20 + (idx - 9) * 2, pointsScored = 8200, pointsAllowed = 7900)
+        }
+
+        val r1 = PlayoffsEngine.generatePlayoffFirstRound(1L, standings, westStandings).map { s ->
+            // East 8-seed upsets 1-seed!
+            val winner = if (s.conference == Conference.EAST && s.seed1 == 1 && s.seed2 == 8) s.team2Id else s.team1Id
+            s.copy(winnerTeamId = winner, team1Wins = if (winner == s.team1Id) 4 else 2, team2Wins = if (winner == s.team2Id) 4 else 2)
+        }
+
+        val semis = PlayoffsEngine.generateConferenceSemifinals(1L, r1, standings + westStandings)
+        val eastSemi1 = semis.first { it.conference == Conference.EAST && setOf(it.team1Id, it.team2Id) == setOf(4L, 8L) }
+        assertEquals("4-seed (50W) must have home-court over 8-seed (42W)", 4L, eastSemi1.team1Id)
+        assertEquals(8L, eastSemi1.team2Id)
+        assertEquals(4, eastSemi1.seed1)
+        assertEquals(8, eastSemi1.seed2)
+        assertEquals(4L, PlayoffsEngine.determinePlayoffHomeTeam(eastSemi1, 0).first)
+        assertEquals(4L, PlayoffsEngine.determinePlayoffHomeTeam(eastSemi1, 1).first)
+        assertEquals(8L, PlayoffsEngine.determinePlayoffHomeTeam(eastSemi1, 2).first)
+        assertEquals(4L, PlayoffsEngine.determinePlayoffHomeTeam(eastSemi1, 6).first)
+    }
+
+    @Test
+    fun testFinalsHomeCourtFollowsRegularSeasonRecordAndTiebreakers() {
+        val eastConfFinal = PlayoffSeries(1, 1L, Conference.EAST, 3, 1, 2, team1Id = 10L, team2Id = 11L, team1Wins = 4, team2Wins = 2, winnerTeamId = 10L)
+        val westConfFinal = PlayoffSeries(2, 1L, Conference.WEST, 3, 1, 2, team1Id = 20L, team2Id = 21L, team1Wins = 4, team2Wins = 1, winnerTeamId = 20L)
+
+        // Case 1: West has more wins (60 vs 52)
+        val standingsWins = listOf(
+            StandingsItem(teamId = 10L, teamName = "EAST", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 52, gamesLost = 30, pointsScored = 8200, pointsAllowed = 7900),
+            StandingsItem(teamId = 20L, teamName = "WEST", conference = Conference.WEST, division = Division.W3_PACIFIC, gamesWon = 60, gamesLost = 22, pointsScored = 8100, pointsAllowed = 7800)
+        )
+        val finalsWins = PlayoffsEngine.generateNbaFinals(1L, listOf(eastConfFinal, westConfFinal), standingsWins)!!
+        assertEquals(20L, finalsWins.team1Id)
+        assertEquals(10L, finalsWins.team2Id)
+
+        // Case 2: Tied wins (55 vs 55), West has higher pointDiff (+400 vs +200)
+        val standingsDiff = listOf(
+            StandingsItem(teamId = 10L, teamName = "EAST", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 55, gamesLost = 27, pointsScored = 8200, pointsAllowed = 8000),
+            StandingsItem(teamId = 20L, teamName = "WEST", conference = Conference.WEST, division = Division.W3_PACIFIC, gamesWon = 55, gamesLost = 27, pointsScored = 8400, pointsAllowed = 8000)
+        )
+        val finalsDiff = PlayoffsEngine.generateNbaFinals(1L, listOf(eastConfFinal, westConfFinal), standingsDiff)!!
+        assertEquals(20L, finalsDiff.team1Id)
+
+        // Case 3: Tied wins and pointDiff (+200), West has higher pointsScored (8500 vs 8200)
+        val standingsScored = listOf(
+            StandingsItem(teamId = 10L, teamName = "EAST", conference = Conference.EAST, division = Division.E1_ATLANTIC, gamesWon = 55, gamesLost = 27, pointsScored = 8200, pointsAllowed = 8000),
+            StandingsItem(teamId = 20L, teamName = "WEST", conference = Conference.WEST, division = Division.W3_PACIFIC, gamesWon = 55, gamesLost = 27, pointsScored = 8500, pointsAllowed = 8300)
+        )
+        val finalsScored = PlayoffsEngine.generateNbaFinals(1L, listOf(eastConfFinal, westConfFinal), standingsScored)!!
+        assertEquals(20L, finalsScored.team1Id)
+    }
+
+    @Test
+    fun testPreScheduledInitialMatchesAndGame5To7Creation() {
+        val series = PlayoffSeries(1L, 1L, Conference.EAST, 1, 1, 8, team1Id = 100L, team2Id = 200L, team1Wins = 0, team2Wins = 0, winnerTeamId = null)
+        val initial = PlayoffsEngine.buildInitialSeriesMatches(series)
+        assertEquals(4, initial.size)
+        assertEquals(listOf(168, 170, 172, 174), initial.map { it.matchday })
+        assertEquals(listOf(100L, 100L, 200L, 200L), initial.map { it.teamLocalId })
+        assertEquals(listOf(200L, 200L, 100L, 100L), initial.map { it.teamVisitorId })
+
+        val g5 = PlayoffsEngine.buildPlayoffMatchForGameIndex(series, 4)!!
+        val g6 = PlayoffsEngine.buildPlayoffMatchForGameIndex(series, 5)!!
+        val g7 = PlayoffsEngine.buildPlayoffMatchForGameIndex(series, 6)!!
+        assertEquals(listOf(176, 178, 180), listOf(g5.matchday, g6.matchday, g7.matchday))
+        assertEquals(listOf(100L, 200L, 100L), listOf(g5.teamLocalId, g6.teamLocalId, g7.teamLocalId))
+    }
 }

@@ -13,6 +13,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.ContractEngine
+import top.maary.basketmanager.re.domain.engine.FreeAgencyEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.components.*
@@ -25,9 +27,14 @@ fun FreeAgentsScreen(
     viewModel: GameDashboardViewModel,
     onNavigateToPlayer: (Long) -> Unit
 ) {
+    val game by viewModel.game.collectAsState()
     val freeAgents by viewModel.freeAgents.collectAsState()
+    val pendingOffers by viewModel.pendingOffers.collectAsState()
     val userTeam by viewModel.userTeam.collectAsState()
     val userRoster by viewModel.userRoster.collectAsState()
+
+    val currentMatchday = game?.currentMatchday ?: 1
+    val userTeamId = userTeam?.id ?: -1L
 
     var positionFilter by remember { mutableStateOf<Position?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -79,15 +86,35 @@ fun FreeAgentsScreen(
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(filteredList) { idx, player ->
+                val maxAttempts = ContractEngine.maxNegotiationAttempts(player)
+                val remainingAttempts = ContractEngine.remainingNegotiationAttempts(
+                    offers = pendingOffers,
+                    player = player,
+                    teamId = userTeamId,
+                    isRenewal = false,
+                    currentMatchday = currentMatchday
+                )
+                val cooldownUntil = if (currentMatchday < 233 && remainingAttempts <= 0) {
+                    FreeAgencyEngine.cooldownUntilMatchday(pendingOffers, userTeamId, player.id, currentMatchday)
+                } else {
+                    null
+                }
+                val statusSubtitle = when {
+                    cooldownUntil != null -> stringResource(R.string.offer_paused_day, cooldownUntil.coerceAtMost(233))
+                    remainingAttempts <= 0 -> stringResource(R.string.offer_talks_ended)
+                    remainingAttempts < maxAttempts -> stringResource(R.string.offer_attempts_left, remainingAttempts, maxAttempts)
+                    else -> null
+                }
                 Bm15PlayerRow(
                     player = player,
                     index = idx,
                     mode = PlayerRowMode.CONTRACT,
+                    subtitleOverride = statusSubtitle,
                     onClick = {
-                        if (userRoster.size >= 20) {
-                            feedbackDialog = maxRosterMsg
-                        } else {
-                            negotiatingPlayer = player
+                        when {
+                            remainingAttempts <= 0 -> feedbackDialog = statusSubtitle
+                            userRoster.size >= 20 -> feedbackDialog = maxRosterMsg
+                            else -> negotiatingPlayer = player
                         }
                     },
                     onLongClick = { onNavigateToPlayer(player.id) }
@@ -118,19 +145,27 @@ fun FreeAgentsScreen(
     }
 
     negotiatingPlayer?.let { player ->
+        val maxAttempts = remember(player) { ContractEngine.maxNegotiationAttempts(player) }
+        val remainingAttempts = remember(pendingOffers, player, userTeamId, currentMatchday) {
+            ContractEngine.remainingNegotiationAttempts(
+                offers = pendingOffers,
+                player = player,
+                teamId = userTeamId,
+                isRenewal = false,
+                currentMatchday = currentMatchday
+            )
+        }
         ContractNegotiationDialog(
             player = player,
             isHomeTeamRenewal = false,
             capAvailable = capAvailable,
+            remainingAttempts = remainingAttempts,
+            maxAttempts = maxAttempts,
             onDismiss = { negotiatingPlayer = null },
-            onConfirmOffer = { years, salary, accepted, msg ->
+            onSubmitPendingOffer = { years, salary ->
                 negotiatingPlayer = null
-                if (accepted) {
-                    viewModel.signFreeAgent(player.id, salary, years) { ok ->
-                        feedbackDialog = if (ok) msg else maxRosterMsg
-                    }
-                } else {
-                    feedbackDialog = msg
+                viewModel.submitContractOffer(player.id, salary, years, isRenewal = false) { result ->
+                    feedbackDialog = result.message
                 }
             }
         )

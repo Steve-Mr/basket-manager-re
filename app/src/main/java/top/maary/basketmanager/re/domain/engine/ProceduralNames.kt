@@ -33,9 +33,9 @@ object ProceduralNames {
         "Valanciunas", "Porzingis", "Gallinari", "Rubio", "Schroder", "Capela", "Ibaka", "Adams", "Vucevic", "Simmons"
     )
 
-    fun getRandomFullName(): String {
-        val first = firstNames[Random.nextInt(firstNames.size)]
-        val last = lastNames[Random.nextInt(lastNames.size)]
+    fun getRandomFullName(random: Random = Random.Default): String {
+        val first = firstNames[random.nextInt(firstNames.size)]
+        val last = lastNames[random.nextInt(lastNames.size)]
         return "$first $last"
     }
 }

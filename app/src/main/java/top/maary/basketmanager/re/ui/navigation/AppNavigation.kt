@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.ui.components.parseTeamColor
 import top.maary.basketmanager.re.ui.screens.*
@@ -125,6 +126,7 @@ fun HomeShell(
     val playoffSeries by viewModel.playoffSeries.collectAsState()
     val draftPicks by viewModel.draftPicks.collectAsState()
     val draftProspects by viewModel.draftProspects.collectAsState()
+    val pendingOffers by viewModel.pendingOffers.collectAsState()
     val userSchedule by viewModel.userTeamSchedule.collectAsState()
     val isSimulating by viewModel.isSimulating.collectAsState()
     val simulationProgressText by viewModel.simulationProgressText.collectAsState()
@@ -192,7 +194,15 @@ fun HomeShell(
 
     fun triggerSingleDayAdvance(skipOffseasonChecks: Boolean = false) {
         if (currentMatchday in 227..229 && !skipOffseasonChecks) {
-            val hasExpiring = userRoster.any { it.yearsContract <= 1 }
+            val hasExpiring = userRoster.any { p ->
+                p.yearsContract == 0 && ContractEngine.remainingNegotiationAttempts(
+                    offers = pendingOffers,
+                    player = p,
+                    teamId = userTeamId,
+                    isRenewal = true,
+                    currentMatchday = currentMatchday
+                ) > 0
+            }
             if (hasExpiring) {
                 showRenewalWarningDialog = true
                 return
@@ -200,20 +210,12 @@ fun HomeShell(
         }
         if (currentMatchday in 231..232 && !skipOffseasonChecks) {
             val round = if (currentMatchday == 231) 1 else 2
-            val hasPendingPick = draftPicks.any { it.round == round && it.currentTeamId == userTeamId && it.position != null }
-            // Only warn if draft prospects remain and user still holds an unpicked pick
-            if (hasPendingPick && draftProspects.isNotEmpty()) {
-                val totalPicked = 90 - draftProspects.size
-                val roundOffset = if (round == 1) 0 else 30
-                val hasUnpickedUserPick = draftPicks.any {
-                    it.round == round &&
-                        it.currentTeamId == userTeamId &&
-                        (it.position ?: 99) + roundOffset > totalPicked
-                }
-                if (hasUnpickedUserPick) {
-                    showDraftWarningDialog = true
-                    return
-                }
+            val hasUnpickedUserPick = draftPicks.any {
+                it.round == round && it.currentTeamId == userTeamId
+            }
+            if (hasUnpickedUserPick && draftProspects.isNotEmpty()) {
+                showDraftWarningDialog = true
+                return
             }
         }
         if (currentMatchday >= 233 && !skipOffseasonChecks) {

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.model.PlayerStatus
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.components.Bm15MatchResultRow
 import top.maary.basketmanager.re.ui.components.Bm15PlayerRow
@@ -57,10 +58,8 @@ fun TopPlayersScreen(
         allPlayers
             .asSequence()
             .filter { p ->
-                // Exclude un-drafted upcoming draft class prospects before Day 233
-                val isUpcomingProspect = currentMatchday < 233 &&
-                    p.teamId == null && p.yearsContract == 0 && p.yearsExperience == 0 && p.age <= 22
-                !isUpcomingProspect
+                // Exclude un-drafted upcoming draft class prospects from Top 100 / Top Rookies rankings
+                p.playerStatus != PlayerStatus.DRAFT_PROSPECT
             }
             .filter { !rookiesOnly || it.yearsExperience == 0 }
             .filter {

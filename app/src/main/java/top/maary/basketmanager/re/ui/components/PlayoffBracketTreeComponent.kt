@@ -774,8 +774,9 @@ fun PlayoffSeriesHistoryDialog(
     LaunchedEffect(series) {
         scope.launch {
             val allMatches = viewModel.getTeamSchedule(series.team1Id)
+            val roundDays = top.maary.basketmanager.re.domain.engine.PlayoffsEngine.getRoundGameDays(series.round).toSet()
             matches = allMatches.filter {
-                it.matchday > 166 &&
+                it.matchday in roundDays &&
                 ((it.teamLocalId == series.team1Id && it.teamVisitorId == series.team2Id) ||
                  (it.teamLocalId == series.team2Id && it.teamVisitorId == series.team1Id))
             }
@@ -817,7 +818,7 @@ fun PlayoffSeriesHistoryDialog(
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectMatch(match) },
+                                    .clickable(enabled = match.isPlayed) { onSelectMatch(match) },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
@@ -833,10 +834,10 @@ fun PlayoffSeriesHistoryDialog(
                                         Text("${local?.name} vs ${visitor?.name}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     }
                                     Text(
-                                        text = "${match.localScore} - ${match.visitorScore}",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = if (match.isPlayed) "${match.localScore} - ${match.visitorScore}" else "Scheduled",
+                                        fontWeight = if (match.isPlayed) FontWeight.ExtraBold else FontWeight.Medium,
+                                        fontSize = if (match.isPlayed) 15.sp else 12.sp,
+                                        color = if (match.isPlayed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }

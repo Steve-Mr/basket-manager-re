@@ -413,6 +413,12 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="offseason_phase_free_agency">Offseason: Free Agency</string>
     <string name="offseason_phase_kickoff">Offseason: Season Kickoff</string>
     <string name="bird_rights_note">Bird Rights (+20% Cap)</string>
+    <string name="err_renewal_exceeds_bird_cap">Offer exceeds your 120% Bird Rights cap room (only minimum contracts under $1.0M are allowed above the limit).</string>
+    <string name="pending_offers_header">Pending Offers (%1$d)</string>
+    <string name="button_withdraw">Withdraw</string>
+    <string name="offer_resolves_day">Decision Day %1$d</string>
+    <string name="offer_pending_badge">Pending Offer • Day %1$d</string>
+    <string name="offer_cooldown_badge">Cooldown until Day %1$d</string>
     <string name="injured_days_short">Injured %1$sd</string>
     <string name="sore_short">Sore</string>
     <string name="empty_slot">Empty</string>
@@ -420,6 +426,9 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="saved_games_empty">No saved games. Tap New game to start.</string>
     <string name="draft_scouting_title">Season %1$s Draft Class</string>
     <string name="draft_scouting_subtitle">Upcoming prospects (age +1 on Day 226 before Draft)</string>
+    <string name="draft_offseason_complete_title">Season %1$s Draft Complete</string>
+    <string name="draft_offseason_complete_subtitle">60 rookies drafted • Top 15 undrafted entered Free Agency</string>
+    <string name="draft_offseason_empty_note">This season\'s draft has concluded. Next season\'s 90-player draft class will be revealed on Season Tip-Off.</string>
     <string name="playoff_stage_regular">Regular Season</string>
     <string name="playoff_stage_projected">Scheduled / Projected</string>
     <string name="playoff_if_necessary">If Necessary</string>
@@ -436,4 +445,23 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="select_position_dialog_title">Select Position</string>
     <string name="assign_lineup_slot_title">Assign Lineup Slot</string>
     <string name="tap_player_details_hint">Tap any player for skills &amp; stats</string>
+    <string name="select_team_roster_preview">Roster Preview (%1$d)</string>
+    <string name="select_team_confirm_button">Select Team</string>
+    <string name="select_team_payroll_summary">Cap: %1$s • Payroll: %2$s • Space: %3$s</string>
+    <string name="scout_report_title">Scouting Report</string>
+    <string name="scout_accuracy_label">Accuracy %1$d%%</string>
+    <string name="scout_archetype_label">Archetype: %1$s</string>
+    <string name="scout_est_overall">Est. OVR</string>
+    <string name="scout_draft_player">Draft Player</string>
+    <string name="scout_close">Close</string>
+    <string name="renewals_section_expiring">Expiring Contracts (%1$d)</string>
+    <string name="renewals_section_expiring_note">0 years left • Must decide before Day 230 or they leave</string>
+    <string name="renewals_section_extensions">Optional Early Extensions (%1$d)</string>
+    <string name="renewals_section_extensions_note">1 year left • Under contract next season; new salary overwrites</string>
+    <string name="offer_attempts_left">%1$d/%2$d attempts left</string>
+    <string name="offer_talks_ended">Talks ended</string>
+    <string name="offer_paused_day">Paused until Day %1$d</string>
+    <string name="offer_preferred_term">Preferred: %1$d-%2$d yrs</string>
+    <string name="offer_extension_overwrite_note">New annual salary replaces next season\'s salary immediately upon acceptance.</string>
+    <string name="offer_negotiation_attempts">Negotiation attempts: %1$d / %2$d</string>
 </resources>

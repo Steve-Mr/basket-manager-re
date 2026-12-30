@@ -64,6 +64,9 @@ interface GameRepository {
     suspend fun executeCpuDraftPick(gameId: Long, pickId: Long): Player?
     suspend fun simulateDraftUntilUser(gameId: Long, userTeamId: Long): List<Pair<DraftPick, Player>>
     suspend fun extendContract(playerId: Long, years: Int, salary: Int): Boolean
+    suspend fun getPendingOffers(gameId: Long): List<PendingOffer>
+    suspend fun submitContractOffer(playerId: Long, teamId: Long, salary: Int, years: Int, isRenewal: Boolean): OfferSubmissionResult
+    suspend fun withdrawOffer(offerId: Long): Boolean
 
     // Simulation Loop
     suspend fun advanceMatchday(gameId: Long): GameSession

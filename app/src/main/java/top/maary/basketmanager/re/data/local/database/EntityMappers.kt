@@ -26,7 +26,9 @@ fun PlayerEntity.toDomain(): Player = Player(
     skillShotFree = skillShotFree,
     stateEnergy = stateEnergy,
     stateForm = stateForm,
-    stateInjury = stateInjury
+    stateInjury = stateInjury,
+    playerStatus = PlayerStatus.fromCode(playerStatus, teamId != null && teamId > 0L),
+    draftClassSeason = draftClassSeason
 )
 
 fun Player.toEntity(): PlayerEntity = PlayerEntity(
@@ -52,7 +54,9 @@ fun Player.toEntity(): PlayerEntity = PlayerEntity(
     skillShotFree = skillShotFree,
     stateEnergy = stateEnergy,
     stateForm = stateForm,
-    stateInjury = stateInjury
+    stateInjury = stateInjury,
+    playerStatus = playerStatus.code,
+    draftClassSeason = draftClassSeason
 )
 
 fun TeamEntity.toDomain(): Team = Team(
@@ -309,4 +313,30 @@ fun GameSession.toEntity(): GameSessionEntity = GameSessionEntity(
     autoLineupEnabled = autoLineupEnabled,
     createdAt = createdAt,
     lastPlayedAt = lastPlayedAt
+)
+
+fun PendingOfferEntity.toDomain(): PendingOffer = PendingOffer(
+    id = id,
+    gameId = gameId,
+    playerId = playerId,
+    teamId = teamId,
+    salary = salary,
+    years = years,
+    isRenewal = isRenewal,
+    createdMatchday = createdMatchday,
+    resolveMatchday = resolveMatchday,
+    status = OfferStatus.fromCode(status)
+)
+
+fun PendingOffer.toEntity(): PendingOfferEntity = PendingOfferEntity(
+    id = id,
+    gameId = gameId,
+    playerId = playerId,
+    teamId = teamId,
+    salary = salary,
+    years = years,
+    isRenewal = isRenewal,
+    createdMatchday = createdMatchday,
+    resolveMatchday = resolveMatchday,
+    status = status.code
 )

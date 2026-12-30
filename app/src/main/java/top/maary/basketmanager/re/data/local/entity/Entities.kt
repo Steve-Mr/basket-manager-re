@@ -45,7 +45,9 @@ data class PlayerEntity(
     val skillShotFree: Int,
     val stateEnergy: Int,
     val stateForm: Int,
-    val stateInjury: Int
+    val stateInjury: Int,
+    val playerStatus: String = if (teamId != null) "ACTIVE" else "FREE_AGENT",
+    val draftClassSeason: Int? = null
 )
 
 data class TacticEntity(
@@ -174,4 +176,17 @@ data class ChallengeEntity(
     val teamName: String,
     val completed: Boolean = false,
     val completedSeason: Int? = null
+)
+
+data class PendingOfferEntity(
+    val id: Long = 0,
+    val gameId: Long,
+    val playerId: Long,
+    val teamId: Long,
+    val salary: Int,
+    val years: Int,
+    val isRenewal: Boolean = false,
+    val createdMatchday: Int,
+    val resolveMatchday: Int,
+    val status: String = "PENDING"
 )

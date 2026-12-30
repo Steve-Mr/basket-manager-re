@@ -12,14 +12,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.maary.basketmanager.re.R
 import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.theme.RatingGreen
 import top.maary.basketmanager.re.ui.theme.RatingRed
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -28,14 +31,24 @@ fun ContractNegotiationDialog(
     player: Player,
     isHomeTeamRenewal: Boolean = true,
     capAvailable: Int? = null,
+    remainingAttempts: Int? = null,
+    maxAttempts: Int? = null,
     onDismiss: () -> Unit,
-    onConfirmOffer: (years: Int, salary: Int, accepted: Boolean, feedbackMessage: String) -> Unit
+    onConfirmOffer: (years: Int, salary: Int, accepted: Boolean, feedbackMessage: String) -> Unit = { _, _, _, _ -> },
+    onSubmitPendingOffer: ((years: Int, salary: Int) -> Unit)? = null
 ) {
     val isExtension = player.yearsContract > 0
     val (marketSalary, openMarketSalary) = remember(player, isHomeTeamRenewal) {
         ContractEngine.calculateMarketDemandSalary(player, isHomeTeamRenewal)
     }
-    var selectedYears by remember { mutableIntStateOf(if (player.age >= 34) 1 else if (player.age >= 30) 2 else 3) }
+    val preferredTerm = remember(player) {
+        ContractEngine.calculatePreferredTermRange(player)
+    }
+    var selectedYears by remember(player.id, isExtension) {
+        val defaultTotal = preferredTerm.first.coerceAtLeast(if (isExtension) player.yearsContract + 1 else 1)
+        val defaultAdd = (if (isExtension) defaultTotal - player.yearsContract else defaultTotal).coerceIn(1, 4)
+        mutableIntStateOf(defaultAdd)
+    }
 
     val totalContractYears = if (isExtension) player.yearsContract + selectedYears else selectedYears
 
@@ -57,7 +70,12 @@ fun ContractNegotiationDialog(
         else -> 0
     }
 
-    val estChance = ((player.loyalty + currentTier - (if (isExtension && player.loyalty <= 2) 1 else 0)) * 10).coerceIn(10, 95)
+    val estChance = ContractEngine.estimateAcceptanceChancePct(
+        player = player,
+        offeredSalary = currentOfferedSalaryInt,
+        offeredYears = totalContractYears,
+        isHomeTeamRenewal = isHomeTeamRenewal
+    )
 
     val sentimentColor = when {
         estChance >= 75 -> RatingGreen
@@ -72,13 +90,13 @@ fun ContractNegotiationDialog(
         else -> "Likely to Reject (~${estChance}%)"
     }
 
-    fun formatMoney(a: Int) = if (a >= 1_000_000) "$${String.format("%.2f", a / 1_000_000.0)}M" else "$${a / 1_000}K"
+    fun formatMoney(a: Int) = if (a >= 1_000_000) "$${String.format(Locale.US, "%.2f", a / 1_000_000.0)}M" else "$${a / 1_000}K"
 
-    val isMinContract = currentOfferedSalaryInt < 1_000_000
-    // In NBA & BM15 rules: Home team renewals/extensions have Bird Rights and CAN exceed the salary cap!
+    val isMinContract = currentOfferedSalaryInt < ContractEngine.MIN_CONTRACT_EXCEPTION
+    // Home team renewals/extensions respect the 120% Bird Rights cap room (or Minimum Exception < $1.0M).
     // Free Agency market signings must respect available cap room or use the Minimum Contract Exception (< $1.0M).
     val isAffordable = if (isHomeTeamRenewal) {
-        true
+        capAvailable == null || ContractEngine.canAffordRenewal(currentOfferedSalaryInt, capAvailable)
     } else {
         capAvailable == null || currentOfferedSalaryInt <= capAvailable || isMinContract
     }
@@ -92,7 +110,7 @@ fun ContractNegotiationDialog(
             else -> "★1 Low Loyalty: Ready to test full open-market value in Free Agency."
         }
     } else {
-        "Free Agent Market Demand: Target contract ~$${String.format("%.2f", marketSalary / 1_000_000.0)}M / year."
+        "Free Agent Market Demand: Target contract ~$${String.format(Locale.US, "%.2f", marketSalary / 1_000_000.0)}M / year."
     }
 
     AlertDialog(
@@ -132,7 +150,7 @@ fun ContractNegotiationDialog(
                             color = MaterialTheme.colorScheme.tertiaryContainer
                         ) {
                             Text(
-                                text = "🏠 Hometown Discount",
+                                text = "Hometown Discount",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -180,27 +198,63 @@ fun ContractNegotiationDialog(
                                 color = sentimentColor
                             )
                         }
+                        if (remainingAttempts != null && maxAttempts != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.offer_negotiation_attempts, remainingAttempts, maxAttempts),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (remainingAttempts <= 1) RatingRed else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (isExtension) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.offer_extension_overwrite_note),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
                     }
                 }
 
                 // Cap Space, Bird Rights, and Minimum Exception Status
                 if (isHomeTeamRenewal) {
-                    if (capAvailable != null && currentOfferedSalaryInt > capAvailable) {
-                        Surface(shape = RoundedCornerShape(4.dp), color = RatingGreen.copy(alpha = 0.15f)) {
+                    if (capAvailable != null) {
+                        if (!isAffordable) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = RatingRed.copy(alpha = 0.15f)) {
+                                Text(
+                                    text = "Exceeds 120% Bird Rights Cap (${formatMoney(capAvailable)} available). Lower offer or use Minimum Exception (< $1.00M).",
+                                    color = RatingRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else if (currentOfferedSalaryInt > capAvailable && isMinContract) {
+                            Surface(shape = RoundedCornerShape(4.dp), color = RatingGreen.copy(alpha = 0.15f)) {
+                                Text(
+                                    text = "Minimum Contract Exception (< $1.00M): Allowed over 120% Bird Rights Cap",
+                                    color = RatingGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
                             Text(
-                                text = "Bird Rights (Hometown Exception): Allowed to re-sign own players over salary cap",
-                                color = RatingGreen,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                text = "Bird Rights Cap Room (120%): ${formatMoney(capAvailable)} available",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    } else if (capAvailable != null) {
-                        Text(
-                            text = "Team Cap Room: ${formatMoney(capAvailable)} available",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 } else {
                     // Free Agency Open Market signing checks
@@ -322,12 +376,24 @@ fun ContractNegotiationDialog(
                 )
 
                 // Contract Duration
-                Text(
-                    text = if (isExtension) "Extension Duration (+$selectedYears yr • Total contract: $totalContractYears yr):"
-                    else "Contract Duration: $selectedYears Year${if (selectedYears > 1) "s" else ""}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isExtension) "Extension (+$selectedYears yr • Total: $totalContractYears yr)"
+                        else "Duration: $selectedYears Yr${if (selectedYears > 1) "s" else ""}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(R.string.offer_preferred_term, preferredTerm.first, preferredTerm.last),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -346,8 +412,12 @@ fun ContractNegotiationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val (accepted, msg) = ContractEngine.evaluateContractOffer(player, currentOfferedSalaryInt, selectedYears, isHomeTeamRenewal)
-                    onConfirmOffer(totalContractYears, currentOfferedSalaryInt, accepted, msg)
+                    if (onSubmitPendingOffer != null) {
+                        onSubmitPendingOffer(totalContractYears, currentOfferedSalaryInt)
+                    } else {
+                        val (accepted, msg) = ContractEngine.evaluateContractOffer(player, currentOfferedSalaryInt, totalContractYears, isHomeTeamRenewal)
+                        onConfirmOffer(totalContractYears, currentOfferedSalaryInt, accepted, msg)
+                    }
                 },
                 enabled = isAffordable
             ) {

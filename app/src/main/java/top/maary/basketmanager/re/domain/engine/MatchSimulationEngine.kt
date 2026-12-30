@@ -22,7 +22,8 @@ object MatchSimulationEngine {
         localTactic: Tactic,
         visitorTactic: Tactic,
         isPlayoffs: Boolean = false,
-        userTeamId: Long = 0
+        userTeamId: Long = 0,
+        random: Random = Random.Default
     ): MatchSimulationResult {
         val localStarters = getPlayersByIds(localPlayers, localTactic.starterIds)
         val localReserves = getPlayersByIds(localPlayers, localTactic.reserveIds)
@@ -54,8 +55,8 @@ object MatchSimulationEngine {
             )
         }
 
-        assignMinutes(localStarters, localReserves, localTactic.benchImportance, boxScores)
-        assignMinutes(visitorStarters, visitorReserves, visitorTactic.benchImportance, boxScores)
+        assignMinutes(localTactic, localRotation, boxScores, random)
+        assignMinutes(visitorTactic, visitorRotation, boxScores, random)
 
         val localSlotPositions = buildSlotPositionMap(localTactic)
         val visitorSlotPositions = buildSlotPositionMap(visitorTactic)
@@ -136,6 +137,11 @@ object MatchSimulationEngine {
             visitorModDefense[p.id] = (-visitorTactic.gameType) + visitorBaseMod + penalty + bonus + visitorSynergy.teamDefenseMod
         }
 
+        val injuryMap = mutableMapOf<Long, Int>()
+        val preMatchInjuryMap = (localPlayers + visitorPlayers).associate { it.id to it.stateInjury }
+        localPlayers.forEach { injuryMap[it.id] = it.stateInjury }
+        visitorPlayers.forEach { injuryMap[it.id] = it.stateInjury }
+
         val ruleteEngine = RuleteEngine(
             localTeam = localTeam,
             visitorTeam = visitorTeam,
@@ -151,21 +157,22 @@ object MatchSimulationEngine {
             visitorDefenseMods = visitorModDefense,
             boxScores = boxScores,
             localSlotPositions = localSlotPositions,
-            visitorSlotPositions = visitorSlotPositions
+            visitorSlotPositions = visitorSlotPositions,
+            injuryMap = injuryMap,
+            random = random
         )
-
-        val injuryMap = mutableMapOf<Long, Int>()
-        val preMatchInjuryMap = (localPlayers + visitorPlayers).associate { it.id to it.stateInjury }
-        localPlayers.forEach { injuryMap[it.id] = it.stateInjury }
-        visitorPlayers.forEach { injuryMap[it.id] = it.stateInjury }
 
         val localCanInjure = localPlayers.count { it.stateInjury == 0 } > 12
         val visitorCanInjure = visitorPlayers.count { it.stateInjury == 0 } > 12
 
         // Authentic NBA Pace: ~190 total possessions (~95 possessions per team)
-        var possessions = 190
+        val regulationPossessions = 190
+        var possessions = regulationPossessions
         var isOvertime = false
-        var otPossessions = 0
+        var otPeriods = 0
+        var regLocalPts = 0
+        var regVisitorPts = 0
+        var regulationCaptured = false
 
         fun getTeamPoints(isLocal: Boolean): Int {
             val tId = if (isLocal) localTeam.id else visitorTeam.id
@@ -206,16 +213,23 @@ object MatchSimulationEngine {
                 rulete = ruleteEngine,
                 boxScores = boxScores,
                 injuryMap = injuryMap,
-                recursionDepth = 0
+                recursionDepth = 0,
+                random = random
             )
+
+            if (!regulationCaptured && posIdx == regulationPossessions - 1) {
+                regLocalPts = getTeamPoints(isLocal = true)
+                regVisitorPts = getTeamPoints(isLocal = false)
+                regulationCaptured = true
+            }
 
             if (posIdx == possessions - 1) {
                 val lPts = getTeamPoints(isLocal = true)
                 val vPts = getTeamPoints(isLocal = false)
-                if (lPts == vPts) {
+                if (lPts == vPts && otPeriods < 10) {
                     possessions += 8
                     isOvertime = true
-                    otPossessions += 8
+                    otPeriods++
                 }
             }
             posIdx++
@@ -225,15 +239,29 @@ object MatchSimulationEngine {
         var visitorTotalPts = getTeamPoints(isLocal = false)
 
         if (localTotalPts == visitorTotalPts) {
-            val randomScorer = localRotation.randomOrNull()
+            val randomScorer = localRotation.randomOrNull(random)
             if (randomScorer != null) {
                 boxScores[randomScorer.id]?.shotsFreeOk = (boxScores[randomScorer.id]?.shotsFreeOk ?: 0) + 1
-                localTotalPts += 1
+                localTotalPts = getTeamPoints(isLocal = true)
+                visitorTotalPts = getTeamPoints(isLocal = false)
             }
         }
 
-        val (lQ1, lQ2, lQ3, lQ4, lOt) = distributeQuartersAuthentic(localTotalPts, isOvertime)
-        val (vQ1, vQ2, vQ3, vQ4, vOt) = distributeQuartersAuthentic(visitorTotalPts, isOvertime)
+        if (!isOvertime || !regulationCaptured) {
+            regLocalPts = localTotalPts
+            regVisitorPts = visitorTotalPts
+        }
+
+        val lOt = (localTotalPts - regLocalPts).coerceAtLeast(0)
+        val vOt = (visitorTotalPts - regVisitorPts).coerceAtLeast(0)
+
+        if (otPeriods > 0) {
+            addOvertimeMinutes(localStarters, localRotation, otPeriods, boxScores)
+            addOvertimeMinutes(visitorStarters, visitorRotation, otPeriods, boxScores)
+        }
+
+        val (lQ1, lQ2, lQ3, lQ4) = distributeRegulationQuarters(regLocalPts, random)
+        val (vQ1, vQ2, vQ3, vQ4) = distributeRegulationQuarters(regVisitorPts, random)
 
         val updatedMatch = match.copy(
             name = "$visitorTotalPts ${visitorTeam.name} @ $localTotalPts ${localTeam.name}",
@@ -269,16 +297,16 @@ object MatchSimulationEngine {
 
                 when {
                     isStarter -> {
-                        newForm = (p.stateForm + Random.nextInt(6 - benchImp, 12 - benchImp) + formBonus).coerceIn(30, 99)
-                        newEnergy = (p.stateEnergy - Random.nextInt(7 - benchImp, 13 - benchImp) - paceEnergyDrainDelta).coerceIn(10, 99)
+                        newForm = (p.stateForm + random.nextInt(6 - benchImp, 12 - benchImp) + formBonus).coerceIn(30, 99)
+                        newEnergy = (p.stateEnergy - random.nextInt(7 - benchImp, 13 - benchImp) - paceEnergyDrainDelta).coerceIn(10, 99)
                     }
                     isReserve -> {
-                        newForm = (p.stateForm + Random.nextInt(benchImp - 4, benchImp + 1) + formBonus).coerceIn(30, 99)
-                        newEnergy = (p.stateEnergy - Random.nextInt(benchImp - 1, benchImp + 4)).coerceIn(20, 99)
+                        newForm = (p.stateForm + random.nextInt(benchImp - 4, benchImp + 1) + formBonus).coerceIn(30, 99)
+                        newEnergy = (p.stateEnergy - random.nextInt(benchImp - 1, benchImp + 4)).coerceIn(20, 99)
                     }
                     else -> {
-                        newForm = (p.stateForm - Random.nextInt(0, 4)).coerceIn(30, 99)
-                        newEnergy = (p.stateEnergy + Random.nextInt(2, 6)).coerceIn(20, 99)
+                        newForm = (p.stateForm - random.nextInt(0, 4)).coerceIn(30, 99)
+                        newEnergy = (p.stateEnergy + random.nextInt(2, 6)).coerceIn(20, 99)
                     }
                 }
                 updatedPlayers.add(p.copy(stateForm = newForm, stateEnergy = newEnergy, stateInjury = newInjury))
@@ -488,24 +516,25 @@ object MatchSimulationEngine {
         rulete: RuleteEngine,
         boxScores: MutableMap<Long, MatchResultBuilder>,
         injuryMap: MutableMap<Long, Int>,
-        recursionDepth: Int = 0
+        recursionDepth: Int = 0,
+        random: Random = Random.Default
     ) {
         // 1. Injury roll (only if healthy players > 12)
-        if (canInjure && skillAttempt(3)) {
+        if (canInjure && skillAttempt(3, random)) {
             val injuredCandidate = rulete.getRulete(0, attackTeam.id)
             if (injuredCandidate != null) {
                 val defMod = defenseMods[injuredCandidate.id] ?: 0
                 val check = (injuredCandidate.stateEnergy * (injuredCandidate.skillPhysique + defMod)) / 100
-                if (!accomplishedAction(check, 1.0f)) {
+                if (!accomplishedAction(check, 1.0f, random)) {
                     val currentInj = injuryMap[injuredCandidate.id] ?: 0
                     if (currentInj == 0) {
-                        injuryMap[injuredCandidate.id] = -1 // Knock, sit remainder of match
+                        injuryMap[injuredCandidate.id] = -1 // Minor knock; a second knock triggers a multi-day injury and exits the match
                     } else if (currentInj == -1) {
-                        val damageType = Random.nextInt(100)
+                        val damageType = random.nextInt(100)
                         val days = when {
-                            damageType <= 85 -> Random.nextInt(2, 6)
-                            damageType <= 98 -> Random.nextInt(7, 21)
-                            else -> Random.nextInt(22, 60)
+                            damageType <= 85 -> random.nextInt(2, 6)
+                            damageType <= 98 -> random.nextInt(7, 21)
+                            else -> random.nextInt(22, 60)
                         }
                         injuryMap[injuredCandidate.id] = days
                     }
@@ -514,9 +543,9 @@ object MatchSimulationEngine {
         }
 
         // 2. Steal attempt (14% base + POA defense delta)
-        if (skillAttempt((14 + defenseSynergy.stealChanceDelta).coerceIn(8, 20))) {
+        if (skillAttempt((14 + defenseSynergy.stealChanceDelta).coerceIn(8, 20), random)) {
             val stealer = rulete.getRulete(3, defenseTeam.id)
-            if (stealer != null && accomplishedAction(stealer.skillSteal + (defenseMods[stealer.id] ?: 0), 0.5f)) {
+            if (stealer != null && accomplishedAction(stealer.skillSteal + (defenseMods[stealer.id] ?: 0), 0.5f, random)) {
                 val ballHandler = rulete.getRulete(5, attackTeam.id)
                 boxScores[stealer.id]?.steals = (boxScores[stealer.id]?.steals ?: 0) + 1
                 if (ballHandler != null) {
@@ -527,9 +556,9 @@ object MatchSimulationEngine {
         }
 
         // 3. Turnover / Bad pass (16% base + playmaking delta)
-        if (skillAttempt((16 + attackSynergy.turnoverChanceDelta).coerceIn(10, 22))) {
+        if (skillAttempt((16 + attackSynergy.turnoverChanceDelta).coerceIn(10, 22), random)) {
             val passer = rulete.getRulete(5, attackTeam.id)
-            if (passer != null && !accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 0.6f)) {
+            if (passer != null && !accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 0.6f, random)) {
                 boxScores[passer.id]?.passesKo = (boxScores[passer.id]?.passesKo ?: 0) + 1
                 return
             }
@@ -537,9 +566,9 @@ object MatchSimulationEngine {
 
         // 4. Assist / Playmaking check (34% base + playmaking delta, dynamic pass-skill bonus)
         var assistanceModifier = 0
-        if (skillAttempt((34 + attackSynergy.assistChanceDelta).coerceIn(22, 44))) {
+        if (skillAttempt((34 + attackSynergy.assistChanceDelta).coerceIn(22, 44), random)) {
             val passer = rulete.getRulete(5, attackTeam.id)
-            if (passer != null && accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 1.0f)) {
+            if (passer != null && accomplishedAction(passer.skillPass + (attackMods[passer.id] ?: 0), 1.0f, random)) {
                 assistanceModifier = LineupSynergyEngine.dynamicAssistBonusPercent(passer.skillPass)
                 boxScores[passer.id]?.passesOk = (boxScores[passer.id]?.passesOk ?: 0) + 1
             }
@@ -552,7 +581,7 @@ object MatchSimulationEngine {
         val shooter: Player?
         var shotValue = 0
 
-        if (skillAttempt(attackTactic.shotInteriorPercent)) {
+        if (skillAttempt(attackTactic.shotInteriorPercent, random)) {
             shotModifier = 0.68f
             shotType = 1
             attemptBlock = (11 + defenseSynergy.blockChanceDelta).coerceIn(6, 16)
@@ -562,7 +591,7 @@ object MatchSimulationEngine {
                     attackSynergy.interiorAttackBonus + defenseSynergy.opponentInteriorPenalty
             }
         } else {
-            if (skillAttempt(attackTactic.shotTriplePercent)) {
+            if (skillAttempt(attackTactic.shotTriplePercent, random)) {
                 shotModifier = 0.48f
                 shotType = 3
             } else {
@@ -584,20 +613,20 @@ object MatchSimulationEngine {
         var shotsFree = 0
 
         val opponentBlocker = rulete.getRulete(2, defenseTeam.id)
-        if (skillAttempt(attemptBlock) && opponentBlocker != null &&
-            opponentBlocker.skillBlock + (defenseMods[opponentBlocker.id] ?: 0) + getRandomGauss() > getRandomGauss() + effectiveShotValue) {
+        if (skillAttempt(attemptBlock, random) && opponentBlocker != null &&
+            opponentBlocker.skillBlock + (defenseMods[opponentBlocker.id] ?: 0) + getRandomGauss(random) > getRandomGauss(random) + effectiveShotValue) {
             boxScores[opponentBlocker.id]?.blocks = (boxScores[opponentBlocker.id]?.blocks ?: 0) + 1
             return
         }
 
-        if (skillAttempt(15) && opponentBlocker != null &&
-            getRandomGauss() + effectiveShotValue > opponentBlocker.skillBlock + (defenseMods[opponentBlocker.id] ?: 0) + getRandomGauss()) {
+        if (skillAttempt(15, random) && opponentBlocker != null &&
+            getRandomGauss(random) + effectiveShotValue > opponentBlocker.skillBlock + (defenseMods[opponentBlocker.id] ?: 0) + getRandomGauss(random)) {
             boxScores[opponentBlocker.id]?.fouls = (boxScores[opponentBlocker.id]?.fouls ?: 0) + 1
             isFoul = true
             effectiveShotValue -= 10
         }
 
-        if (accomplishedAction(effectiveShotValue, shotModifier)) {
+        if (accomplishedAction(effectiveShotValue, shotModifier, random)) {
             when (shotType) {
                 1 -> boxScores[shooter.id]?.shotsInteriorOk = (boxScores[shooter.id]?.shotsInteriorOk ?: 0) + 1
                 2 -> boxScores[shooter.id]?.shotsExteriorDoubleOk = (boxScores[shooter.id]?.shotsExteriorDoubleOk ?: 0) + 1
@@ -615,12 +644,12 @@ object MatchSimulationEngine {
             }
             if (isFoul) {
                 shotsFree = if (shotType == 3) 3 else 2
-            } else if (skillAttempt(76)) {
+            } else if (skillAttempt(76, random)) {
                 val attRebounder = rulete.getRulete(4, attackTeam.id)
                 val defRebounder = rulete.getRulete(4, defenseTeam.id)
                 val attackGrabbed = attRebounder != null && defRebounder != null &&
-                    attRebounder.skillRebound + (attackMods[attRebounder.id] ?: 0) + attackSynergy.reboundEdgeBonus + getRandomGauss() >
-                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + defenseSynergy.reboundEdgeBonus + getRandomGauss()
+                    attRebounder.skillRebound + (attackMods[attRebounder.id] ?: 0) + attackSynergy.reboundEdgeBonus + getRandomGauss(random) >
+                    defRebounder.skillRebound + (defenseMods[defRebounder.id] ?: 0) + defenseSynergy.reboundEdgeBonus + getRandomGauss(random)
                 if (attackGrabbed) {
                     boxScores[attRebounder!!.id]?.rebounds = (boxScores[attRebounder.id]?.rebounds ?: 0) + 1
                 } else if (defRebounder != null) {
@@ -653,7 +682,8 @@ object MatchSimulationEngine {
                                 rulete = rulete,
                                 boxScores = boxScores,
                                 injuryMap = injuryMap,
-                                recursionDepth = recursionDepth + 1
+                                recursionDepth = recursionDepth + 1,
+                                random = random
                             )
                         } else {
                             playSinglePossessionAuthentic(
@@ -673,7 +703,8 @@ object MatchSimulationEngine {
                                 rulete = rulete,
                                 boxScores = boxScores,
                                 injuryMap = injuryMap,
-                                recursionDepth = recursionDepth + 1
+                                recursionDepth = recursionDepth + 1,
+                                random = random
                             )
                         }
                     }
@@ -683,7 +714,7 @@ object MatchSimulationEngine {
 
         for (i in 0 until shotsFree) {
             val ftSkill = shooter.skillShotFree + (attackMods[shooter.id] ?: 0)
-            if (accomplishedAction(ftSkill, 1.0f)) {
+            if (accomplishedAction(ftSkill, 1.0f, random)) {
                 boxScores[shooter.id]?.shotsFreeOk = (boxScores[shooter.id]?.shotsFreeOk ?: 0) + 1
             } else {
                 boxScores[shooter.id]?.shotsFreeKo = (boxScores[shooter.id]?.shotsFreeKo ?: 0) + 1
@@ -692,61 +723,113 @@ object MatchSimulationEngine {
     }
 
     private fun assignMinutes(
-        starters: List<Player>,
-        reserves: List<Player>,
-        benchImportance: Int,
-        boxScores: MutableMap<Long, MatchResultBuilder>
+        tactic: Tactic,
+        rotation: List<Player>,
+        boxScores: MutableMap<Long, MatchResultBuilder>,
+        random: Random
     ) {
+        val benchImportance = tactic.benchImportance.coerceIn(1, 5)
         val minLow = (benchImportance - 1) * 4
         val minHigh = benchImportance * 4
-        reserves.forEach { r ->
-            val reserveMin = benchImportance + Random.nextInt(minLow, minHigh + 1)
-            boxScores[r.id]?.minutesPlayed = reserveMin.coerceIn(4, 24)
+
+        val slotPairs = listOf(
+            tactic.starterPgId to tactic.reservePgId,
+            tactic.starterSgId to tactic.reserveSgId,
+            tactic.starterSfId to tactic.reserveSfId,
+            tactic.starterPfId to tactic.reservePfId,
+            tactic.starterCId to tactic.reserveCId
+        )
+
+        slotPairs.forEach { (starterId, reserveId) ->
+            val hasStarter = starterId != null && boxScores.containsKey(starterId)
+            val hasReserve = reserveId != null && reserveId != starterId && boxScores.containsKey(reserveId)
+            when {
+                hasStarter && hasReserve -> {
+                    val reserveMin = (benchImportance + random.nextInt(minLow, minHigh + 1)).coerceIn(4, 24)
+                    val starterMin = 48 - reserveMin
+                    boxScores[reserveId!!]?.minutesPlayed = reserveMin
+                    boxScores[starterId!!]?.minutesPlayed = starterMin
+                }
+                hasStarter -> {
+                    boxScores[starterId!!]?.minutesPlayed = 48
+                }
+                hasReserve -> {
+                    boxScores[reserveId!!]?.minutesPlayed = 48
+                }
+            }
         }
-        starters.forEach { s ->
-            val benchAvg = (benchImportance * 3) + Random.nextInt(1, 4)
-            val starterMin = (48 - benchAvg).coerceIn(24, 42)
-            boxScores[s.id]?.minutesPlayed = starterMin
+
+        if (rotation.isNotEmpty()) {
+            var total = rotation.sumOf { boxScores[it.id]?.minutesPlayed ?: 0 }
+            var idx = 0
+            while (total < 240) {
+                val b = boxScores[rotation[idx % rotation.size].id]
+                if (b != null) {
+                    b.minutesPlayed += 1
+                    total++
+                }
+                idx++
+            }
+            idx = 0
+            while (total > 240) {
+                val b = boxScores[rotation[idx % rotation.size].id]
+                if (b != null && b.minutesPlayed > 1) {
+                    b.minutesPlayed -= 1
+                    total--
+                }
+                idx++
+            }
         }
     }
 
-    private fun distributeQuartersAuthentic(totalPts: Int, isOvertime: Boolean): List<Int> {
+    private fun addOvertimeMinutes(
+        starters: List<Player>,
+        rotation: List<Player>,
+        otPeriods: Int,
+        boxScores: MutableMap<Long, MatchResultBuilder>
+    ) {
+        if (otPeriods <= 0) return
+        val targets = starters.ifEmpty { rotation }
+        if (targets.isEmpty()) return
+        val totalOtMinutes = 25 * otPeriods
+        val perPlayer = totalOtMinutes / targets.size
+        var remainder = totalOtMinutes % targets.size
+        targets.forEach { p ->
+            val extra = perPlayer + if (remainder > 0) { remainder--; 1 } else 0
+            boxScores[p.id]?.let { it.minutesPlayed += extra }
+        }
+    }
+
+    private fun distributeRegulationQuarters(regPts: Int, random: Random): List<Int> {
         val distributions = listOf(
             listOf(21, 24, 29),
             listOf(17, 24, 28),
             listOf(22, 26, 33)
         )
-        val selected = distributions.random().shuffled()
-        val p1 = (totalPts * selected[0]) / 100
-        val p2 = (totalPts * selected[1]) / 100
-        val p3 = (totalPts * selected[2]) / 100
-        var p4 = totalPts - p1 - p2 - p3
-        var otPts = 0
-
-        if (isOvertime) {
-            otPts = (totalPts * 0.08).toInt().coerceAtLeast(2)
-            p4 -= otPts
-        }
-
-        return listOf(p1, p2, p3, p4, otPts)
+        val selected = distributions.random(random).shuffled(random)
+        val p1 = (regPts * selected[0]) / 100
+        val p2 = (regPts * selected[1]) / 100
+        val p3 = (regPts * selected[2]) / 100
+        val p4 = regPts - p1 - p2 - p3
+        return listOf(p1, p2, p3, p4)
     }
 
-    private fun skillAttempt(percent: Int): Boolean {
-        val random = Random.nextInt(0, 101)
-        return random <= percent
+    private fun skillAttempt(percent: Int, random: Random): Boolean {
+        val roll = random.nextInt(0, 101)
+        return roll <= percent
     }
 
-    private fun accomplishedAction(skillValue: Int, multiplier: Float): Boolean {
-        val random = Random.nextInt(0, 101)
-        if (random == 0) return true
-        if (random == 100) return false
-        return random.toFloat() <= (skillValue.toFloat() * multiplier)
+    private fun accomplishedAction(skillValue: Int, multiplier: Float, random: Random): Boolean {
+        val roll = random.nextInt(0, 101)
+        if (roll == 0) return true
+        if (roll == 100) return false
+        return roll.toFloat() <= (skillValue.toFloat() * multiplier)
     }
 
-    private fun getRandomGauss(): Int {
-        val r1 = Random.nextInt(100)
-        val r2 = Random.nextInt(100)
-        val r3 = Random.nextInt(100)
+    private fun getRandomGauss(random: Random): Int {
+        val r1 = random.nextInt(100)
+        val r2 = random.nextInt(100)
+        val r3 = random.nextInt(100)
         return listOf(r1, r2, r3).sorted()[1]
     }
 
