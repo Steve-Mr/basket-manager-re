@@ -155,11 +155,7 @@ fun formatCurrencyMoney(amount: Int): String {
 }
 
 fun formatScoutPotential(potential: Int): String {
-    return when {
-        potential > 7 -> "A"
-        potential > 4 -> "B"
-        else -> "C"
-    }
+    return top.maary.basketmanager.re.domain.engine.DraftEngine.formatPotentialGrade(potential)
 }
 
 fun formatScoutRating(rating: Int): String {

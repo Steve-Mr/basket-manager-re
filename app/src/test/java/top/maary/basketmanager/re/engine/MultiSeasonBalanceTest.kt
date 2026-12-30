@@ -158,6 +158,16 @@ class MultiSeasonBalanceTest {
                     playersById[pid] = report.updatedPlayer
                 }
 
+                // Step 2b: Mid-season draft prospect fluctuation on scouting days
+                if (day in DraftEngine.MID_SEASON_SCOUTING_DAYS) {
+                    val prospects = playersById.values.filter {
+                        it.playerStatus == PlayerStatus.DRAFT_PROSPECT && it.draftClassSeason == season
+                    }
+                    DraftEngine.evolveDraftProspectsMidSeason(prospects, rng).forEach { evolved ->
+                        playersById[evolved.id] = evolved
+                    }
+                }
+
                 val dayMatches = matchesByDay[day] ?: emptyList()
                 for (match in dayMatches) {
                     val localTeam = teamMap[match.teamLocalId] ?: continue

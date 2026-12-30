@@ -944,34 +944,50 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
         val db = dbHelper.writableDatabase
         val existingOffers = getPendingOffersDirect(db, game.id)
 
-        if (FreeAgencyEngine.hasActivePendingOffer(existingOffers, teamId, playerId)) {
-            return@withContext OfferSubmissionResult(
-                false,
-                null,
-                "You already have a pending offer for ${player.name}."
-            )
-        }
-        val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(existingOffers, teamId, playerId, game.currentMatchday)
-        if (cooldownUntil != null) {
-            return@withContext OfferSubmissionResult(
-                false,
-                null,
-                "${player.name} recently rejected your offer. You can offer again on Day $cooldownUntil."
-            )
-        }
-
-        val activePendingForTeam = existingOffers.filter {
-            it.teamId == teamId && it.status == OfferStatus.PENDING
-        }
-        val pendingReservedSalary = activePendingForTeam
-            .filter { it.playerId != playerId }
-            .sumOf { it.salary }
-
         if (isRenewal) {
+            if (game.currentMatchday !in 227..229) {
+                return@withContext OfferSubmissionResult(
+                    false,
+                    null,
+                    "Contract renewals are only open during Days 227-229."
+                )
+            }
             if (player.teamId != teamId) {
                 return@withContext OfferSubmissionResult(false, null, "Player is not on your roster.")
             }
-            val room = ContractEngine.calculateRenewalCapAvailable(team.salaryCap, roster, playerId) - pendingReservedSalary
+        } else {
+            if (player.teamId != null) {
+                return@withContext OfferSubmissionResult(false, null, "Player is no longer a Free Agent.")
+            }
+        }
+
+        val maxAttempts = ContractEngine.maxNegotiationAttempts(player)
+        val remainingAttempts = ContractEngine.remainingNegotiationAttempts(
+            offers = existingOffers,
+            player = player,
+            teamId = teamId,
+            isRenewal = isRenewal,
+            currentMatchday = game.currentMatchday
+        )
+        if (remainingAttempts <= 0) {
+            val exhaustedMsg = if (isRenewal) {
+                "${player.name} has ended contract talks for this offseason ($maxAttempts/$maxAttempts attempts used)."
+            } else if (game.currentMatchday >= 233) {
+                "${player.name} has ended negotiations with your team for this Free Agency ($maxAttempts/$maxAttempts attempts used)."
+            } else {
+                val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(existingOffers, teamId, playerId, game.currentMatchday)
+                    ?: (game.currentMatchday + FreeAgencyEngine.REJECTION_COOLDOWN_DAYS)
+                if (cooldownUntil >= 233) {
+                    "${player.name} paused negotiations ($maxAttempts/$maxAttempts attempts used). Try again in Free Agency (Day 233)."
+                } else {
+                    "${player.name} paused negotiations ($maxAttempts/$maxAttempts attempts used). Try again on Day $cooldownUntil."
+                }
+            }
+            return@withContext OfferSubmissionResult(false, null, exhaustedMsg)
+        }
+
+        if (isRenewal) {
+            val room = ContractEngine.calculateRenewalCapAvailable(team.salaryCap, roster, playerId)
             if (!ContractEngine.canAffordRenewal(salary, room)) {
                 return@withContext OfferSubmissionResult(
                     false,
@@ -979,63 +995,136 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     "Offer exceeds your available 120% Bird Rights cap room."
                 )
             }
-        } else {
-            if (player.teamId != null) {
-                return@withContext OfferSubmissionResult(false, null, "Player is no longer a Free Agent.")
+
+            val (accepted, baseMsg) = ContractEngine.evaluateContractOffer(
+                player = player,
+                offeredSalary = salary,
+                offeredYears = years,
+                isHomeTeamRenewal = true
+            )
+            val status = if (accepted) OfferStatus.ACCEPTED else OfferStatus.REJECTED
+            val offerToSave = PendingOffer(
+                gameId = game.id,
+                playerId = playerId,
+                teamId = teamId,
+                salary = salary,
+                years = years,
+                isRenewal = true,
+                createdMatchday = game.currentMatchday,
+                resolveMatchday = game.currentMatchday,
+                status = status
+            )
+            db.beginTransaction()
+            try {
+                val newId = db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(offerToSave))
+                val savedOffer = offerToSave.copy(id = newId)
+                if (accepted) {
+                    db.execSQL(
+                        "UPDATE ${DB.TABLE_PLAYER} SET yearsContract = ?, salary = ? WHERE id = ?",
+                        arrayOf(years, salary, playerId)
+                    )
+                    val salaryLabel = if (salary >= 1_000_000) {
+                        "$${String.format(java.util.Locale.US, "%.2f", salary / 1_000_000.0)}M"
+                    } else {
+                        "$${salary / 1_000}K"
+                    }
+                    insertNewsDirect(
+                        db,
+                        NewsItem(
+                            gameId = game.id,
+                            matchday = game.currentMatchday,
+                            type = NewsType.INFO,
+                            title = "Contract Renewed: ${player.shortName}",
+                            body = "${team.name} re-signed ${player.name} to a $years-year, $salaryLabel/yr deal.",
+                            team1Id = teamId,
+                            playerId = playerId
+                        ).toEntity()
+                    )
+                }
+                db.setTransactionSuccessful()
+                val finalMsg = if (accepted) {
+                    baseMsg
+                } else {
+                    val left = (remainingAttempts - 1).coerceAtLeast(0)
+                    val suffix = if (left > 0) {
+                        "\n\nRemaining negotiation attempts: $left/$maxAttempts."
+                    } else {
+                        "\n\nTalks have ended for this offseason (0/$maxAttempts attempts left)."
+                    }
+                    baseMsg + suffix
+                }
+                return@withContext OfferSubmissionResult(accepted, savedOffer, finalMsg)
+            } finally {
+                db.endTransaction()
             }
-            val pendingFaCount = activePendingForTeam.count { !it.isRenewal }
-            if (roster.size + pendingFaCount >= 20) {
-                return@withContext OfferSubmissionResult(false, null, "Roster limit (20) reached including pending offers.")
+        } else {
+            if (roster.size >= 20) {
+                return@withContext OfferSubmissionResult(false, null, "Roster limit (20) reached.")
             }
             val activePayroll = roster.filter { it.yearsContract > 0 }.sumOf { it.salary }
-            val capAvailable = team.salaryCap - activePayroll - pendingReservedSalary
+            val capAvailable = team.salaryCap - activePayroll
             if (salary >= FreeAgencyEngine.MIN_SALARY_EXCEPTION && salary > capAvailable) {
                 return@withContext OfferSubmissionResult(false, null, "Insufficient salary cap space.")
             }
-        }
 
-        val resolveMatchday = FreeAgencyEngine.calculateResolveMatchday(game.currentMatchday, isRenewal)
-        val userOffer = PendingOffer(
-            gameId = game.id,
-            playerId = playerId,
-            teamId = teamId,
-            salary = salary,
-            years = years,
-            isRenewal = isRenewal,
-            createdMatchday = game.currentMatchday,
-            resolveMatchday = resolveMatchday,
-            status = OfferStatus.PENDING
-        )
+            val teams = getTeams(game.id)
+            val rostersByTeam = getPlayers(game.id)
+                .filter { it.teamId != null }
+                .groupBy { it.teamId!! }
+            val instantResult = FreeAgencyEngine.resolveInstantFreeAgentOffer(
+                gameId = game.id,
+                currentMatchday = game.currentMatchday,
+                player = player,
+                userTeam = team,
+                offeredSalary = salary,
+                offeredYears = years,
+                teams = teams,
+                rostersByTeamId = rostersByTeam,
+                existingOffers = existingOffers
+            )
 
-        db.beginTransaction()
-        try {
-            val newId = db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(userOffer))
-            val savedOffer = userOffer.copy(id = newId)
-
-            if (!isRenewal) {
-                val teams = getTeams(game.id)
-                val rostersByTeam = getPlayers(game.id)
-                    .filter { it.teamId != null }
-                    .groupBy { it.teamId!! }
-                val cpuOffers = FreeAgencyEngine.generateCpuCompetingOffers(
-                    gameId = game.id,
-                    player = player,
-                    resolveMatchday = resolveMatchday,
-                    currentMatchday = game.currentMatchday,
-                    teams = teams,
-                    rostersByTeamId = rostersByTeam,
-                    existingOffers = existingOffers + savedOffer,
-                    excludeTeamId = teamId
-                )
-                cpuOffers.forEach { cpuOffer ->
-                    db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(cpuOffer))
+            db.beginTransaction()
+            try {
+                var savedUserOffer: PendingOffer? = null
+                (instantResult.acceptedOffers + instantResult.rejectedOffers).forEach { o ->
+                    val insertedId = db.insert(DB.TABLE_PENDING_OFFER, null, pendingOfferToContentValues(o))
+                    if (o.teamId == teamId) {
+                        savedUserOffer = o.copy(id = insertedId)
+                    }
                 }
+                instantResult.signedPlayer?.let { signed ->
+                    db.execSQL(
+                        "UPDATE ${DB.TABLE_PLAYER} SET teamId = ?, salary = ?, yearsContract = ?, playerStatus = 'ACTIVE', draftClassSeason = NULL WHERE id = ?",
+                        arrayOf(signed.teamId, signed.salary, signed.yearsContract, signed.id)
+                    )
+                }
+                instantResult.generatedNews.forEach { n ->
+                    insertNewsDirect(db, n.toEntity())
+                }
+                db.setTransactionSuccessful()
+                val finalMsg = when {
+                    instantResult.acceptedByUser -> instantResult.feedbackMessage
+                    instantResult.winningOffer != null -> instantResult.feedbackMessage
+                    else -> {
+                        val left = (remainingAttempts - 1).coerceAtLeast(0)
+                        val suffix = if (left > 0) {
+                            "\n\nRemaining negotiation attempts: $left/$maxAttempts."
+                        } else if (game.currentMatchday >= 233) {
+                            "\n\nTalks have ended for this Free Agency (0/$maxAttempts attempts left)."
+                        } else {
+                            "\n\nNegotiations paused for ${FreeAgencyEngine.REJECTION_COOLDOWN_DAYS} days (0/$maxAttempts attempts left)."
+                        }
+                        instantResult.feedbackMessage + suffix
+                    }
+                }
+                return@withContext OfferSubmissionResult(
+                    instantResult.acceptedByUser,
+                    savedUserOffer,
+                    finalMsg
+                )
+            } finally {
+                db.endTransaction()
             }
-            db.setTransactionSuccessful()
-            val message = "Offer submitted for ${player.name}. Decision expected on Day $resolveMatchday."
-            OfferSubmissionResult(true, savedOffer, message)
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -1308,6 +1397,15 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
                     val devReport = PlayerDevelopmentEngine.developPlayerAuthentic(p, recentBoxScores, currentDay, game.userTeamId)
                     updatePlayerSkillsDirect(db, devReport.updatedPlayer)
                     devReport.generatedNews.forEach { n -> insertNewsDirect(db, n.toEntity()) }
+                }
+            }
+
+            // 2b. Mid-season draft prospect fluctuation on scouting checkpoint days
+            if (currentDay in DraftEngine.MID_SEASON_SCOUTING_DAYS) {
+                val prospects = getDraftProspectsDirect(db, gameId, game.currentSeason)
+                if (prospects.isNotEmpty()) {
+                    val evolvedProspects = DraftEngine.evolveDraftProspectsMidSeason(prospects)
+                    evolvedProspects.forEach { p -> updatePlayerSkillsAndPotentialDirect(db, p) }
                 }
             }
 
@@ -2138,6 +2236,21 @@ class GameRepositoryImpl(private val context: Context) : GameRepository {
             put("skillShotInterior", p.skillShotInterior)
             put("skillShotExterior", p.skillShotExterior)
             put("skillShotFree", p.skillShotFree)
+        }
+        db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(p.id.toString()))
+    }
+
+    private fun updatePlayerSkillsAndPotentialDirect(db: android.database.sqlite.SQLiteDatabase, p: Player) {
+        val cv = ContentValues().apply {
+            put("skillPhysique", p.skillPhysique)
+            put("skillBlock", p.skillBlock)
+            put("skillSteal", p.skillSteal)
+            put("skillRebound", p.skillRebound)
+            put("skillPass", p.skillPass)
+            put("skillShotInterior", p.skillShotInterior)
+            put("skillShotExterior", p.skillShotExterior)
+            put("skillShotFree", p.skillShotFree)
+            put("potential", p.potential)
         }
         db.update(DB.TABLE_PLAYER, cv, "id = ?", arrayOf(p.id.toString()))
     }

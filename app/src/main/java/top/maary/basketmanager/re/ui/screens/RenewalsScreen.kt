@@ -10,11 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
 import top.maary.basketmanager.re.domain.engine.ContractEngine
-import top.maary.basketmanager.re.domain.engine.FreeAgencyEngine
-import top.maary.basketmanager.re.domain.model.OfferStatus
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.ui.components.*
 import top.maary.basketmanager.re.ui.theme.RatingGreen
@@ -34,22 +31,17 @@ fun RenewalsScreen(
 
     val currentMatchday = game?.currentMatchday ?: 1
     val userTeamId = userTeam?.id ?: -1L
-    val userPendingRenewals = remember(pendingOffers, userTeamId) {
-        pendingOffers.filter { it.teamId == userTeamId && it.isRenewal && it.status == OfferStatus.PENDING }
-    }
-    val pendingReservedSalary = remember(userPendingRenewals) {
-        userPendingRenewals.sumOf { it.salary }
-    }
-    val rosterNameMap = remember(userRoster) { userRoster.associate { it.id to it.shortName } }
 
     val expiringPlayers = remember(userRoster) {
-        userRoster.filter { it.yearsContract <= 1 }.sortedByDescending { it.overallRating }
+        userRoster.filter { it.yearsContract == 0 }.sortedByDescending { it.overallRating }
+    }
+    val extensionPlayers = remember(userRoster) {
+        userRoster.filter { it.yearsContract == 1 }.sortedByDescending { it.overallRating }
     }
     val baseCap = userTeam?.salaryCap ?: 70_000_000
-    val birdCapAvailable = remember(userRoster, baseCap, pendingReservedSalary) {
-        ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, -1L) - pendingReservedSalary
+    val birdCapAvailable = remember(userRoster, baseCap) {
+        ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, -1L)
     }
-    val insufficientBirdCapMsg = stringResource(R.string.err_renewal_exceeds_bird_cap)
 
     var negotiatingPlayer by remember { mutableStateOf<Player?>(null) }
     var feedbackDialog by remember { mutableStateOf<String?>(null) }
@@ -78,43 +70,7 @@ fun RenewalsScreen(
         }
         HorizontalDivider()
 
-        if (userPendingRenewals.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text(
-                        text = stringResource(R.string.pending_offers_header, userPendingRenewals.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    userPendingRenewals.forEach { offer ->
-                        val pName = rosterNameMap[offer.playerId] ?: "#${offer.playerId}"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$pName • ${formatCurrencyMoney(offer.salary)}/yr (${offer.years}y) • ${stringResource(R.string.offer_resolves_day, offer.resolveMatchday)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = { viewModel.withdrawOffer(offer.id) {} },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Text(stringResource(R.string.button_withdraw), fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-            HorizontalDivider()
-        }
-
-        if (expiringPlayers.isEmpty()) {
+        if (expiringPlayers.isEmpty() && extensionPlayers.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = stringResource(R.string.no_expiring_players),
@@ -124,59 +80,75 @@ fun RenewalsScreen(
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(expiringPlayers) { idx, player ->
-                    val loyaltyMsg = when (player.loyalty) {
-                        1 -> stringResource(R.string.news_renewals_loyalty_1, player.shortName)
-                        2 -> stringResource(R.string.news_renewals_loyalty_2, player.shortName)
-                        3 -> stringResource(R.string.news_renewals_loyalty_3, player.shortName)
-                        4 -> stringResource(R.string.news_renewals_loyalty_4, player.shortName)
-                        else -> stringResource(R.string.news_renewals_loyalty_5, player.shortName)
+                if (expiringPlayers.isNotEmpty()) {
+                    item(key = "header_expiring") {
+                        RenewalsSectionHeader(
+                            title = stringResource(R.string.renewals_section_expiring, expiringPlayers.size),
+                            subtitle = stringResource(R.string.renewals_section_expiring_note),
+                            highlight = true
+                        )
                     }
-                    val starRank = when (player.id) {
-                        userTactic?.starOnePlayerId -> 1
-                        userTactic?.starTwoPlayerId -> 2
-                        userTactic?.starThreePlayerId -> 3
-                        else -> null
+                    itemsIndexed(expiringPlayers, key = { _, p -> "exp_${p.id}" }) { idx, player ->
+                        RenewalPlayerRow(
+                            player = player,
+                            index = idx,
+                            userTeamId = userTeamId,
+                            currentMatchday = currentMatchday,
+                            pendingOffers = pendingOffers,
+                            userTactic = userTactic,
+                            onNegotiate = { negotiatingPlayer = player },
+                            onTalksEnded = { msg -> feedbackDialog = msg },
+                            onLongClick = { onNavigateToPlayer(player.id) }
+                        )
                     }
-                    val pendingForPlayer = userPendingRenewals.find { it.playerId == player.id }
-                    val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(pendingOffers, userTeamId, player.id, currentMatchday)
-                    val statusSubtitle = when {
-                        pendingForPlayer != null -> stringResource(R.string.offer_pending_badge, pendingForPlayer.resolveMatchday)
-                        cooldownUntil != null -> stringResource(R.string.offer_cooldown_badge, cooldownUntil)
-                        else -> "${player.positionFirst.shortName} • $loyaltyMsg"
+                }
+
+                if (extensionPlayers.isNotEmpty()) {
+                    item(key = "header_extensions") {
+                        RenewalsSectionHeader(
+                            title = stringResource(R.string.renewals_section_extensions, extensionPlayers.size),
+                            subtitle = stringResource(R.string.renewals_section_extensions_note),
+                            highlight = false
+                        )
                     }
-                    Bm15PlayerRow(
-                        player = player,
-                        index = idx,
-                        mode = PlayerRowMode.CONTRACT,
-                        rotationSlot = userTactic?.findSlotForPlayer(player.id),
-                        starRank = starRank,
-                        subtitleOverride = statusSubtitle,
-                        onClick = {
-                            if (pendingForPlayer != null || cooldownUntil != null) {
-                                feedbackDialog = statusSubtitle
-                            } else {
-                                negotiatingPlayer = player
-                            }
-                        },
-                        onLongClick = { onNavigateToPlayer(player.id) }
-                    )
+                    itemsIndexed(extensionPlayers, key = { _, p -> "ext_${p.id}" }) { idx, player ->
+                        RenewalPlayerRow(
+                            player = player,
+                            index = idx,
+                            userTeamId = userTeamId,
+                            currentMatchday = currentMatchday,
+                            pendingOffers = pendingOffers,
+                            userTactic = userTactic,
+                            onNegotiate = { negotiatingPlayer = player },
+                            onTalksEnded = { msg -> feedbackDialog = msg },
+                            onLongClick = { onNavigateToPlayer(player.id) }
+                        )
+                    }
                 }
             }
         }
     }
 
     negotiatingPlayer?.let { player ->
-        val playerPendingReserved = remember(userPendingRenewals, player.id) {
-            userPendingRenewals.filter { it.playerId != player.id }.sumOf { it.salary }
+        val playerBirdCapAvailable = remember(userRoster, baseCap, player.id) {
+            ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, player.id)
         }
-        val playerBirdCapAvailable = remember(userRoster, baseCap, player.id, playerPendingReserved) {
-            ContractEngine.calculateRenewalCapAvailable(baseCap, userRoster, player.id) - playerPendingReserved
+        val maxAttempts = remember(player) { ContractEngine.maxNegotiationAttempts(player) }
+        val remainingAttempts = remember(pendingOffers, player, userTeamId, currentMatchday) {
+            ContractEngine.remainingNegotiationAttempts(
+                offers = pendingOffers,
+                player = player,
+                teamId = userTeamId,
+                isRenewal = true,
+                currentMatchday = currentMatchday
+            )
         }
         ContractNegotiationDialog(
             player = player,
             isHomeTeamRenewal = true,
             capAvailable = playerBirdCapAvailable,
+            remainingAttempts = remainingAttempts,
+            maxAttempts = maxAttempts,
             onDismiss = { negotiatingPlayer = null },
             onSubmitPendingOffer = { totalYears, salary ->
                 negotiatingPlayer = null
@@ -199,4 +171,96 @@ fun RenewalsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun RenewalsSectionHeader(
+    title: String,
+    subtitle: String,
+    highlight: Boolean
+) {
+    Surface(
+        color = if (highlight) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (highlight) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun RenewalPlayerRow(
+    player: Player,
+    index: Int,
+    userTeamId: Long,
+    currentMatchday: Int,
+    pendingOffers: List<top.maary.basketmanager.re.domain.model.PendingOffer>,
+    userTactic: top.maary.basketmanager.re.domain.model.Tactic?,
+    onNegotiate: () -> Unit,
+    onTalksEnded: (String) -> Unit,
+    onLongClick: () -> Unit
+) {
+    val loyaltyMsg = when (player.loyalty) {
+        1 -> stringResource(R.string.news_renewals_loyalty_1, player.shortName)
+        2 -> stringResource(R.string.news_renewals_loyalty_2, player.shortName)
+        3 -> stringResource(R.string.news_renewals_loyalty_3, player.shortName)
+        4 -> stringResource(R.string.news_renewals_loyalty_4, player.shortName)
+        else -> stringResource(R.string.news_renewals_loyalty_5, player.shortName)
+    }
+    val starRank = when (player.id) {
+        userTactic?.starOnePlayerId -> 1
+        userTactic?.starTwoPlayerId -> 2
+        userTactic?.starThreePlayerId -> 3
+        else -> null
+    }
+    val maxAttempts = remember(player) { ContractEngine.maxNegotiationAttempts(player) }
+    val remainingAttempts = remember(pendingOffers, player, userTeamId, currentMatchday) {
+        ContractEngine.remainingNegotiationAttempts(
+            offers = pendingOffers,
+            player = player,
+            teamId = userTeamId,
+            isRenewal = true,
+            currentMatchday = currentMatchday
+        )
+    }
+    val talksEndedLabel = stringResource(R.string.offer_talks_ended)
+    val attemptsLabel = stringResource(R.string.offer_attempts_left, remainingAttempts, maxAttempts)
+    val statusSubtitle = if (remainingAttempts <= 0) {
+        "${player.positionFirst.shortName} • $talksEndedLabel"
+    } else {
+        "${player.positionFirst.shortName} • $attemptsLabel • $loyaltyMsg"
+    }
+
+    Bm15PlayerRow(
+        player = player,
+        index = index,
+        mode = PlayerRowMode.CONTRACT,
+        rotationSlot = userTactic?.findSlotForPlayer(player.id),
+        starRank = starRank,
+        subtitleOverride = statusSubtitle,
+        onClick = {
+            if (remainingAttempts <= 0) {
+                onTalksEnded(talksEndedLabel)
+            } else {
+                onNegotiate()
+            }
+        },
+        onLongClick = onLongClick
+    )
 }

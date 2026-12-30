@@ -466,9 +466,7 @@ class GameDashboardViewModel(
         val team = _userTeam.value ?: return
         viewModelScope.launch {
             val result = repository.submitContractOffer(playerId, team.id, salary, years, isRenewal)
-            if (result.success) {
-                _game.value?.let { refreshGameData(it) }
-            }
+            _game.value?.let { refreshGameData(it) }
             onComplete(result)
         }
     }

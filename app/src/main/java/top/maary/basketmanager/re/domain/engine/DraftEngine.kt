@@ -50,10 +50,23 @@ enum class DraftArchetype(
     }
 }
 
+data class ProspectScoutingReport(
+    val archetype: String,
+    val accuracyPct: Int,
+    val halfWidth: Int,
+    val overallRange: IntRange,
+    val attackRange: IntRange,
+    val defenseRange: IntRange,
+    val potentialGrade: String,
+    val skillRanges: Map<Int, IntRange>
+)
+
 object DraftEngine {
 
     const val DRAFT_CLASS_SIZE = 90
     const val MAX_UNDRAFTED_KEPT = 15
+    const val PRE_SEASON_SKILL_OFFSET = -2
+    val MID_SEASON_SCOUTING_DAYS = setOf(25, 50, 75, 100, 125, 150)
 
     /**
      * Balanced rookie baseline by position (decoupled from [Player.getBaseOfPosition]).
@@ -133,6 +146,8 @@ object DraftEngine {
                 ProceduralNames.getRandomFullName(random)
             }
 
+            val previewOffset = if (isPreSeasonPreview) PRE_SEASON_SKILL_OFFSET else 0
+
             fun genSkill(skillType: Int): Int {
                 val base = getRookieBaseSkill(pos1.id, skillType)
                 val offset = if (isSpecial) {
@@ -140,7 +155,7 @@ object DraftEngine {
                 } else {
                     archetype.offsets[skillType] ?: 0
                 }
-                return (base + offset + baseBonus + random.nextInt(15, 30)).coerceIn(40, 95)
+                return (base + offset + baseBonus + previewOffset + random.nextInt(15, 30)).coerceIn(40, 95)
             }
 
             prospects.add(
@@ -198,12 +213,166 @@ object DraftEngine {
         }
         if (missingCount <= 0) return emptyList()
         val isPreSeason = currentMatchday < 226
-        return generateDraftProspects(
+        var generated = generateDraftProspects(
             gameId = gameId,
             count = missingCount,
             isPreSeasonPreview = isPreSeason,
             draftClassSeason = currentSeason,
             random = random
+        )
+        if (isPreSeason) {
+            val ticksPassed = MID_SEASON_SCOUTING_DAYS.count { it <= currentMatchday }
+            repeat(ticksPassed) {
+                generated = evolveDraftProspectsMidSeason(generated, random)
+            }
+        }
+        return generated.sortedByDescending { it.overallRating }
+    }
+
+    fun evolveDraftProspectsMidSeason(
+        prospects: List<Player>,
+        random: Random = Random.Default
+    ): List<Player> {
+        fun pickWeightedSkill(posId: Int): Int {
+            val weights = (1..8).map { it to getRookieBaseSkill(posId, it).coerceAtLeast(1) }
+            val total = weights.sumOf { it.second }
+            var r = random.nextInt(total)
+            for ((skillIdx, w) in weights) {
+                if (r < w) return skillIdx
+                r -= w
+            }
+            return 1
+        }
+
+        fun applySkillDelta(player: Player, skillIdx: Int, delta: Int): Player {
+            return when (skillIdx) {
+                1 -> player.copy(skillPhysique = (player.skillPhysique + delta).coerceIn(40, 95))
+                2 -> player.copy(skillBlock = (player.skillBlock + delta).coerceIn(40, 95))
+                3 -> player.copy(skillSteal = (player.skillSteal + delta).coerceIn(40, 95))
+                4 -> player.copy(skillRebound = (player.skillRebound + delta).coerceIn(40, 95))
+                5 -> player.copy(skillPass = (player.skillPass + delta).coerceIn(40, 95))
+                6 -> player.copy(skillShotInterior = (player.skillShotInterior + delta).coerceIn(40, 95))
+                7 -> player.copy(skillShotExterior = (player.skillShotExterior + delta).coerceIn(40, 95))
+                8 -> player.copy(skillShotFree = (player.skillShotFree + delta).coerceIn(40, 95))
+                else -> player
+            }
+        }
+
+        return prospects.map { p ->
+            val riserThreshold = (52 + (p.potential - 6) * 3).coerceIn(40, 66)
+            val roll = random.nextInt(100)
+            var updated = p
+            val direction: Int
+            when {
+                roll < riserThreshold -> {
+                    direction = 1
+                    repeat(6) {
+                        updated = applySkillDelta(updated, pickWeightedSkill(p.positionFirst.id), 1)
+                    }
+                }
+                roll < riserThreshold + 14 -> {
+                    direction = 0
+                    if (random.nextBoolean()) {
+                        updated = applySkillDelta(updated, pickWeightedSkill(p.positionFirst.id), 1)
+                        updated = applySkillDelta(updated, pickWeightedSkill(p.positionFirst.id), -1)
+                    }
+                }
+                else -> {
+                    direction = -1
+                    repeat(2) {
+                        updated = applySkillDelta(updated, pickWeightedSkill(p.positionFirst.id), -1)
+                    }
+                }
+            }
+
+            if (updated.potential < 10 && random.nextInt(100) < 3) {
+                val potDelta = when {
+                    direction > 0 -> 1
+                    direction < 0 -> -1
+                    random.nextBoolean() -> 1
+                    else -> -1
+                }
+                updated = updated.copy(potential = (updated.potential + potDelta).coerceIn(3, 9))
+            }
+            updated
+        }
+    }
+
+    fun formatPotentialGrade(potential: Int): String {
+        return when {
+            potential >= 8 -> "A"
+            potential >= 5 -> "B"
+            else -> "C"
+        }
+    }
+
+    fun inferArchetype(player: Player): String {
+        val candidates = DraftArchetype.entries.filter { it.position == player.positionFirst }
+            .ifEmpty { DraftArchetype.entries }
+        val skills = mapOf(
+            1 to player.skillPhysique,
+            2 to player.skillBlock,
+            3 to player.skillSteal,
+            4 to player.skillRebound,
+            5 to player.skillPass,
+            6 to player.skillShotInterior,
+            7 to player.skillShotExterior,
+            8 to player.skillShotFree
+        )
+        val avg = skills.values.average()
+        val best = candidates.maxByOrNull { archetype ->
+            archetype.offsets.entries.sumOf { (idx, weight) ->
+                ((skills[idx] ?: 0) - avg) * weight
+            }
+        }
+        return best?.displayName ?: "Two-Way Wing"
+    }
+
+    fun buildScoutingReport(player: Player, currentMatchday: Int): ProspectScoutingReport {
+        val (halfWidth, accuracyPct) = when {
+            currentMatchday < 60 -> 4 to 60
+            currentMatchday < 120 -> 3 to 75
+            currentMatchday < 226 -> 2 to 88
+            else -> 2 to 92
+        }
+
+        fun boundedRange(value: Int, salt: Int, minCap: Int = 40, maxCap: Int = 99): IntRange {
+            val seed = player.id * 31L + player.name.hashCode().toLong() * 17L + salt * 97L + accuracyPct * 13L
+            val mixed = ((seed xor (seed ushr 16)).toInt() and 0x7fffffff)
+            val maxShift = halfWidth * 2
+            val shiftDown = mixed % (maxShift + 1)
+            var low = value - shiftDown
+            var high = low + maxShift
+            if (low < minCap) {
+                low = minCap
+                high = (low + maxShift).coerceAtMost(maxCap)
+            } else if (high > maxCap) {
+                high = maxCap
+                low = (high - maxShift).coerceAtLeast(minCap)
+            }
+            return low..high
+        }
+
+        val skills = mapOf(
+            1 to player.skillPhysique,
+            2 to player.skillBlock,
+            3 to player.skillSteal,
+            4 to player.skillRebound,
+            5 to player.skillPass,
+            6 to player.skillShotInterior,
+            7 to player.skillShotExterior,
+            8 to player.skillShotFree
+        )
+        val potentialGrade = formatPotentialGrade(player.potential)
+        return ProspectScoutingReport(
+            archetype = inferArchetype(player),
+            accuracyPct = accuracyPct,
+            halfWidth = halfWidth,
+            overallRange = boundedRange(player.overallRating, 10),
+            attackRange = boundedRange(player.attackRating, 11),
+            defenseRange = boundedRange(player.defenseRating, 12),
+            potentialGrade = potentialGrade,
+            skillRanges = skills.mapValues { (idx, value) -> boundedRange(value, idx, 40, 95) }
         )
     }
 

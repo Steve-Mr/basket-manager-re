@@ -13,8 +13,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.engine.FreeAgencyEngine
-import top.maary.basketmanager.re.domain.model.OfferStatus
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.domain.model.Position
 import top.maary.basketmanager.re.ui.components.*
@@ -35,13 +35,6 @@ fun FreeAgentsScreen(
 
     val currentMatchday = game?.currentMatchday ?: 1
     val userTeamId = userTeam?.id ?: -1L
-    val userPendingFaOffers = remember(pendingOffers, userTeamId) {
-        pendingOffers.filter { it.teamId == userTeamId && !it.isRenewal && it.status == OfferStatus.PENDING }
-    }
-    val pendingReservedSalary = remember(userPendingFaOffers) {
-        userPendingFaOffers.sumOf { it.salary }
-    }
-    val faNameMap = remember(freeAgents) { freeAgents.associate { it.id to it.shortName } }
 
     var positionFilter by remember { mutableStateOf<Position?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -49,7 +42,7 @@ fun FreeAgentsScreen(
     var feedbackDialog by remember { mutableStateOf<String?>(null) }
 
     val totalSalary = remember(userRoster) { userRoster.filter { it.yearsContract > 0 }.sumOf { it.salary } }
-    val capAvailable = (userTeam?.salaryCap ?: 70_000_000) - totalSalary - pendingReservedSalary
+    val capAvailable = (userTeam?.salaryCap ?: 70_000_000) - totalSalary
 
     val filteredList = remember(freeAgents, positionFilter) {
         freeAgents
@@ -91,49 +84,25 @@ fun FreeAgentsScreen(
         }
         HorizontalDivider()
 
-        if (userPendingFaOffers.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text(
-                        text = stringResource(R.string.pending_offers_header, userPendingFaOffers.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    userPendingFaOffers.forEach { offer ->
-                        val pName = faNameMap[offer.playerId] ?: "#${offer.playerId}"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$pName • ${formatCurrencyMoney(offer.salary)}/yr (${offer.years}y) • ${stringResource(R.string.offer_resolves_day, offer.resolveMatchday)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = { viewModel.withdrawOffer(offer.id) {} },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Text(stringResource(R.string.button_withdraw), fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-            HorizontalDivider()
-        }
-
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(filteredList) { idx, player ->
-                val pendingForPlayer = userPendingFaOffers.find { it.playerId == player.id }
-                val cooldownUntil = FreeAgencyEngine.cooldownUntilMatchday(pendingOffers, userTeamId, player.id, currentMatchday)
+                val maxAttempts = ContractEngine.maxNegotiationAttempts(player)
+                val remainingAttempts = ContractEngine.remainingNegotiationAttempts(
+                    offers = pendingOffers,
+                    player = player,
+                    teamId = userTeamId,
+                    isRenewal = false,
+                    currentMatchday = currentMatchday
+                )
+                val cooldownUntil = if (currentMatchday < 233 && remainingAttempts <= 0) {
+                    FreeAgencyEngine.cooldownUntilMatchday(pendingOffers, userTeamId, player.id, currentMatchday)
+                } else {
+                    null
+                }
                 val statusSubtitle = when {
-                    pendingForPlayer != null -> stringResource(R.string.offer_pending_badge, pendingForPlayer.resolveMatchday)
-                    cooldownUntil != null -> stringResource(R.string.offer_cooldown_badge, cooldownUntil)
+                    cooldownUntil != null -> stringResource(R.string.offer_paused_day, cooldownUntil.coerceAtMost(233))
+                    remainingAttempts <= 0 -> stringResource(R.string.offer_talks_ended)
+                    remainingAttempts < maxAttempts -> stringResource(R.string.offer_attempts_left, remainingAttempts, maxAttempts)
                     else -> null
                 }
                 Bm15PlayerRow(
@@ -143,8 +112,7 @@ fun FreeAgentsScreen(
                     subtitleOverride = statusSubtitle,
                     onClick = {
                         when {
-                            pendingForPlayer != null -> feedbackDialog = statusSubtitle
-                            cooldownUntil != null -> feedbackDialog = statusSubtitle
+                            remainingAttempts <= 0 -> feedbackDialog = statusSubtitle
                             userRoster.size >= 20 -> feedbackDialog = maxRosterMsg
                             else -> negotiatingPlayer = player
                         }
@@ -177,10 +145,22 @@ fun FreeAgentsScreen(
     }
 
     negotiatingPlayer?.let { player ->
+        val maxAttempts = remember(player) { ContractEngine.maxNegotiationAttempts(player) }
+        val remainingAttempts = remember(pendingOffers, player, userTeamId, currentMatchday) {
+            ContractEngine.remainingNegotiationAttempts(
+                offers = pendingOffers,
+                player = player,
+                teamId = userTeamId,
+                isRenewal = false,
+                currentMatchday = currentMatchday
+            )
+        }
         ContractNegotiationDialog(
             player = player,
             isHomeTeamRenewal = false,
             capAvailable = capAvailable,
+            remainingAttempts = remainingAttempts,
+            maxAttempts = maxAttempts,
             onDismiss = { negotiatingPlayer = null },
             onSubmitPendingOffer = { years, salary ->
                 negotiatingPlayer = null

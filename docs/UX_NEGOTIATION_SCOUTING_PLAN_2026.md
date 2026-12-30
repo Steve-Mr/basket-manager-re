@@ -71,11 +71,12 @@
 
 ## 5. 进度与退出清单
 
-- [x] 创建并提交本规划文档 `docs/UX_NEGOTIATION_SCOUTING_PLAN_2026.md`
-- [ ] 完成领域层修改（`ContractEngine`、`FreeAgencyEngine`、`DraftEngine`）
-- [ ] 完成仓库与 ViewModel 修改（`GameRepositoryImpl`、`ViewModels`）
-- [ ] 完成 UI 与 EN/ZH 资源修改
-- [ ] 添加 `UxNegotiationScoutingTest` 并更新 `MultiSeasonBalanceTest`
-- [ ] 全部质量门禁通过（单测、构建、零中文）且 10 赛季走廊全部达标
-- [ ] 独立只读 `research` 审查通过（零 `REVISE_REQUIRED`）
-- [ ] 更新本清单实测数据、提交并推送至 `origin fix/bm15-audit-remediation-2026`（更新 PR #25）
+- [x] 创建并提交本规划文档 `docs/UX_NEGOTIATION_SCOUTING_PLAN_2026.md`（`2d147b1`）
+- [x] 完成领域层修改（`ContractEngine`、`FreeAgencyEngine`、`DraftEngine`）
+- [x] 完成仓库与 ViewModel 修改（`GameRepositoryImpl`、`ViewModels`）
+- [x] 完成 UI 与 EN/ZH 资源修改（19 对新增 EN/ZH 文案键 1:1 匹配）
+- [x] 添加 `UxNegotiationScoutingTest` 并更新 `MultiSeasonBalanceTest`
+- [x] 全部质量门禁通过（`testDebugUnitTest` 53/53 通过、`assembleDebug` 0 错误、`app/src/main/java/` 零 `[一-龥]`）且 10 赛季走廊全部达标：
+  - `pool=609–653`、`draft=90(leak=0)`、`avgOvr=71.35→72.67`、`90+=4–8`、`ppg=97.30–101.23`、`capUse=82.2%–92.4%`、`minRoster=14`、`emerg=0`、`non240=0`、`illegal=0`、`posShares=16.5%–25.6%`
+- [x] 独立只读 `research` 审查通过（`APPROVE`，零 `BLOCKING`；已修复选秀日均值收敛、`formatPotentialGrade` 单一源、无偏区间中点、5 年延长合同惩罚与默认年限、`Surface` 半透明及 Day 233 冷却提示对齐）
+- [x] 更新本清单实测数据、提交并推送至 `origin fix/bm15-audit-remediation-2026`（更新 PR #25）

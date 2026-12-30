@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.maary.basketmanager.re.R
+import top.maary.basketmanager.re.domain.engine.ContractEngine
 import top.maary.basketmanager.re.domain.model.Player
 import top.maary.basketmanager.re.ui.components.parseTeamColor
 import top.maary.basketmanager.re.ui.screens.*
@@ -125,6 +126,7 @@ fun HomeShell(
     val playoffSeries by viewModel.playoffSeries.collectAsState()
     val draftPicks by viewModel.draftPicks.collectAsState()
     val draftProspects by viewModel.draftProspects.collectAsState()
+    val pendingOffers by viewModel.pendingOffers.collectAsState()
     val userSchedule by viewModel.userTeamSchedule.collectAsState()
     val isSimulating by viewModel.isSimulating.collectAsState()
     val simulationProgressText by viewModel.simulationProgressText.collectAsState()
@@ -192,7 +194,15 @@ fun HomeShell(
 
     fun triggerSingleDayAdvance(skipOffseasonChecks: Boolean = false) {
         if (currentMatchday in 227..229 && !skipOffseasonChecks) {
-            val hasExpiring = userRoster.any { it.yearsContract <= 1 }
+            val hasExpiring = userRoster.any { p ->
+                p.yearsContract == 0 && ContractEngine.remainingNegotiationAttempts(
+                    offers = pendingOffers,
+                    player = p,
+                    teamId = userTeamId,
+                    isRenewal = true,
+                    currentMatchday = currentMatchday
+                ) > 0
+            }
             if (hasExpiring) {
                 showRenewalWarningDialog = true
                 return

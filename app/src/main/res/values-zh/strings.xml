@@ -442,4 +442,23 @@ MVP： %3$s 的 %2$s PER： %4$s
     <string name="select_position_dialog_title">選擇位置</string>
     <string name="assign_lineup_slot_title">指派陣容位置</string>
     <string name="tap_player_details_hint">點擊球員可查看能力與統計</string>
+    <string name="select_team_roster_preview">陣容預覽（%1$d人）</string>
+    <string name="select_team_confirm_button">選擇此隊</string>
+    <string name="select_team_payroll_summary">工資帽：%1$s • 總薪資：%2$s • 空間：%3$s</string>
+    <string name="scout_report_title">球探報告</string>
+    <string name="scout_accuracy_label">準確度 %1$d%%</string>
+    <string name="scout_archetype_label">類型：%1$s</string>
+    <string name="scout_est_overall">預估總評</string>
+    <string name="scout_draft_player">選中此球員</string>
+    <string name="scout_close">關閉</string>
+    <string name="renewals_section_expiring">到期合約（%1$d人）</string>
+    <string name="renewals_section_expiring_note">剩餘 0 年 • 須於第 230 日前決定，否則離隊</string>
+    <string name="renewals_section_extensions">可選提前續約（%1$d人）</string>
+    <string name="renewals_section_extensions_note">剩餘 1 年 • 下季仍在陣中，新薪資將覆蓋下季薪資</string>
+    <string name="offer_attempts_left">剩餘 %1$d/%2$d 次機會</string>
+    <string name="offer_talks_ended">談判已結束</string>
+    <string name="offer_paused_day">暫停至第 %1$d 日</string>
+    <string name="offer_preferred_term">偏好年限：%1$d-%2$d 年</string>
+    <string name="offer_extension_overwrite_note">接受後新薪資將立即覆蓋下賽季薪資。</string>
+    <string name="offer_negotiation_attempts">剩餘談判次數：%1$d / %2$d</string>
 </resources>

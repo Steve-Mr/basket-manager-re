@@ -16,6 +16,17 @@ data class OfferResolutionOutcome(
     val generatedNews: List<NewsItem>
 )
 
+data class InstantFaNegotiationResult(
+    val userOffer: PendingOffer,
+    val acceptedOffers: List<PendingOffer>,
+    val rejectedOffers: List<PendingOffer>,
+    val winningOffer: PendingOffer?,
+    val signedPlayer: Player?,
+    val generatedNews: List<NewsItem>,
+    val feedbackMessage: String,
+    val acceptedByUser: Boolean
+)
+
 object FreeAgencyEngine {
 
     const val MIN_SALARY_EXCEPTION = 1_000_000
@@ -32,12 +43,18 @@ object FreeAgencyEngine {
         teamSalaryCap: Int,
         years: Int = 1,
         isRenewal: Boolean = false,
-        playerLoyalty: Int = 3
+        playerLoyalty: Int = 3,
+        player: Player? = null
     ): Double {
         val capMillions = teamSalaryCap / 1_000_000
         val capFactor = 1.0 + (capMillions - 70).toDouble() / 100.0
         val loyaltyFactor = if (isRenewal) 1.0 + ((playerLoyalty - 3) * 0.02) else 1.0
-        return salary.toDouble() * capFactor * loyaltyFactor
+        val termFactor = if (player != null) {
+            ContractEngine.calculateCompetitiveTermMultiplier(player, years)
+        } else {
+            1.0
+        }
+        return salary.toDouble() * capFactor * loyaltyFactor * termFactor
     }
 
     fun calculateResolveMatchday(
@@ -223,7 +240,8 @@ object FreeAgencyEngine {
                     teamSalaryCap = cap,
                     years = offer.years,
                     isRenewal = offer.isRenewal,
-                    playerLoyalty = player.loyalty
+                    playerLoyalty = player.loyalty,
+                    player = player
                 )
             }
 
@@ -309,6 +327,106 @@ object FreeAgencyEngine {
             acceptedOffers = accepted,
             rejectedOffers = rejected,
             generatedNews = news
+        )
+    }
+
+    fun resolveInstantFreeAgentOffer(
+        gameId: Long,
+        currentMatchday: Int,
+        player: Player,
+        userTeam: Team,
+        offeredSalary: Int,
+        offeredYears: Int,
+        teams: List<Team>,
+        rostersByTeamId: Map<Long, List<Player>>,
+        existingOffers: List<PendingOffer>,
+        random: Random = Random.Default,
+        evaluateAcceptance: (Player, PendingOffer) -> Boolean = { p, o ->
+            ContractEngine.evaluateContractOffer(p, o.salary, o.years, o.isRenewal, random).first
+        }
+    ): InstantFaNegotiationResult {
+        val teamsById = teams.associateBy { it.id }
+        val userOffer = PendingOffer(
+            id = 0,
+            gameId = gameId,
+            playerId = player.id,
+            teamId = userTeam.id,
+            salary = offeredSalary,
+            years = offeredYears,
+            isRenewal = false,
+            createdMatchday = currentMatchday,
+            resolveMatchday = currentMatchday,
+            status = OfferStatus.PENDING
+        )
+        val cpuOffers = generateCpuCompetingOffers(
+            gameId = gameId,
+            player = player,
+            resolveMatchday = currentMatchday,
+            currentMatchday = currentMatchday,
+            teams = teams,
+            rostersByTeamId = rostersByTeamId,
+            existingOffers = existingOffers + userOffer,
+            excludeTeamId = userTeam.id,
+            random = random
+        )
+        val outcome = resolveDueOffers(
+            gameId = gameId,
+            currentMatchday = currentMatchday,
+            dueOffers = listOf(userOffer) + cpuOffers,
+            playersById = mapOf(player.id to player),
+            teamsById = teamsById,
+            rostersByTeamId = rostersByTeamId,
+            userTeamId = userTeam.id,
+            random = random,
+            evaluateAcceptance = evaluateAcceptance
+        )
+        val winningOffer = outcome.acceptedOffers.firstOrNull()
+        val resolvedUserOffer = (outcome.acceptedOffers + outcome.rejectedOffers)
+            .firstOrNull { it.teamId == userTeam.id }
+            ?: userOffer.copy(status = OfferStatus.REJECTED, resolveMatchday = currentMatchday)
+        val acceptedByUser = winningOffer?.teamId == userTeam.id
+        val signedPlayer = winningOffer?.let {
+            player.copy(
+                teamId = it.teamId,
+                salary = it.salary,
+                yearsContract = it.years,
+                playerStatus = PlayerStatus.ACTIVE,
+                draftClassSeason = null
+            )
+        }
+        val feedbackMessage = when {
+            acceptedByUser -> {
+                val beatenCpu = outcome.rejectedOffers
+                    .filter { it.teamId != userTeam.id }
+                    .mapNotNull { teamsById[it.teamId]?.name }
+                    .distinct()
+                if (beatenCpu.isNotEmpty()) {
+                    "${player.name} ACCEPTED your ${offeredYears}-yr, ${formatMoney(offeredSalary)}/yr offer (outbid ${beatenCpu.joinToString(", ")})!"
+                } else {
+                    "${player.name} ACCEPTED your Free Agency offer of ${formatMoney(offeredSalary)}/yr for $offeredYears year(s)!"
+                }
+            }
+            winningOffer != null -> {
+                val winnerName = teamsById[winningOffer.teamId]?.name ?: "another team"
+                "${player.name} declined your offer (${formatMoney(offeredSalary)}/yr) and immediately signed with $winnerName (${winningOffer.years} yr, ${formatMoney(winningOffer.salary)}/yr)."
+            }
+            else -> {
+                val marketDemand = ContractEngine.calculateMarketDemandSalary(player, isHomeTeamRenewal = false).first
+                val preferredTerm = ContractEngine.calculatePreferredTermRange(player)
+                val termBonus = ContractEngine.calculateTermAcceptanceBonusPct(player, offeredYears)
+                val termNote = if (termBonus < 0) " He prefers a ${preferredTerm.first}-${preferredTerm.last} year deal." else ""
+                "${player.name} REJECTED your ${offeredYears}-yr, ${formatMoney(offeredSalary)}/yr offer. Expected market value is ~${formatMoney(marketDemand)}/yr.$termNote"
+            }
+        }
+        return InstantFaNegotiationResult(
+            userOffer = resolvedUserOffer,
+            acceptedOffers = outcome.acceptedOffers,
+            rejectedOffers = outcome.rejectedOffers,
+            winningOffer = winningOffer,
+            signedPlayer = signedPlayer,
+            generatedNews = outcome.generatedNews,
+            feedbackMessage = feedbackMessage,
+            acceptedByUser = acceptedByUser
         )
     }
 

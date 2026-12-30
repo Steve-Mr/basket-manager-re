@@ -445,4 +445,23 @@ Blocks: %17$s of %18$s with %19$s"</string>
     <string name="select_position_dialog_title">Select Position</string>
     <string name="assign_lineup_slot_title">Assign Lineup Slot</string>
     <string name="tap_player_details_hint">Tap any player for skills &amp; stats</string>
+    <string name="select_team_roster_preview">Roster Preview (%1$d)</string>
+    <string name="select_team_confirm_button">Select Team</string>
+    <string name="select_team_payroll_summary">Cap: %1$s • Payroll: %2$s • Space: %3$s</string>
+    <string name="scout_report_title">Scouting Report</string>
+    <string name="scout_accuracy_label">Accuracy %1$d%%</string>
+    <string name="scout_archetype_label">Archetype: %1$s</string>
+    <string name="scout_est_overall">Est. OVR</string>
+    <string name="scout_draft_player">Draft Player</string>
+    <string name="scout_close">Close</string>
+    <string name="renewals_section_expiring">Expiring Contracts (%1$d)</string>
+    <string name="renewals_section_expiring_note">0 years left • Must decide before Day 230 or they leave</string>
+    <string name="renewals_section_extensions">Optional Early Extensions (%1$d)</string>
+    <string name="renewals_section_extensions_note">1 year left • Under contract next season; new salary overwrites</string>
+    <string name="offer_attempts_left">%1$d/%2$d attempts left</string>
+    <string name="offer_talks_ended">Talks ended</string>
+    <string name="offer_paused_day">Paused until Day %1$d</string>
+    <string name="offer_preferred_term">Preferred: %1$d-%2$d yrs</string>
+    <string name="offer_extension_overwrite_note">New annual salary replaces next season\'s salary immediately upon acceptance.</string>
+    <string name="offer_negotiation_attempts">Negotiation attempts: %1$d / %2$d</string>
 </resources>
